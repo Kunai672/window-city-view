@@ -952,55 +952,6 @@ function init() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
 
-  const aspect = window.innerWidth / window.innerHeight;
-  camera = new THREE.PerspectiveCamera(65, aspect, 0.1, 500);
-  camera.position.set(0, 1.6, -1);
-  camera.lookAt(0, 1.4, 10);
-
-  const room = createRoom();
-  scene.add(room);
-
-  const city = createCity();
-  scene.add(city);
-
-  const carGroup = createCars(city);
-  scene.add(carGroup);
-
-  const pedGroup = createPedestrians(city);
-  scene.add(pedGroup);
-
-  const hemiLight = new THREE.HemisphereLight(0xffffee, 0x444466, 0.8);
-  scene.add(hemiLight);
-
-  const sunLight = new THREE.DirectionalLight(0xffffee, 2.5);
-  sunLight.position.set(100, 150, 50);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 2048;
-  sunLight.shadow.mapSize.height = 2048;
-  sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 400;
-  sunLight.shadow.camera.left = -200;
-  sunLight.shadow.camera.right = 200;
-  sunLight.shadow.camera.top = 200;
-  sunLight.shadow.camera.bottom = -200;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
-  scene.add(sunLight);
-
-  const ambient = new THREE.AmbientLight(0x6688aa, 0.3);
-  scene.add(ambient);
-
-  // Ground plane covering room footprint and extending outward (prevents void under room)
-  const groundGeo = new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT);
-  const groundMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 1.0 });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.01; // just below room floor
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  window.addEventListener('resize', onResize);
-
   // Camera parameters for smooth motion
   const CAMERA_DISTANCE_FROM_WINDOW = 1.3; // meters from window plane
   const CAMERA_HEIGHT = 0.7; // slightly below sill height (0.8)
@@ -1054,6 +1005,20 @@ function init() {
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.02;
   scene.add(sunLight);
+
+  const ambient = new THREE.AmbientLight(0x6688aa, 0.3);
+  scene.add(ambient);
+
+  // Ground plane covering room footprint and extending outward (prevents void under room)
+  const groundGeo = new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT);
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 1.0 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.01; // just below room floor
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  window.addEventListener('resize', onResize);
 
   let lastTime = performance.now();
   function animate(time) {
