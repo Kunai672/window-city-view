@@ -1045,8 +1045,8 @@ function init() {
     camera.position.y = CAMERA_HEIGHT + driftY;
     camera.position.z = cameraBaseZ + driftZ;
     
-    // Compute look-at target with pan/tilt
-    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), panAngle);
+    // Compute look-at target with pan/tilt (window is at +Z)
+    const forward = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), panAngle);
     forward.applyAxisAngle(new THREE.Vector3(1, 0, 0), -tiltAngle);
     const target = new THREE.Vector3().copy(camera.position).add(forward.multiplyScalar(100));
     target.y += tiltAngle * 50; // slight vertical offset for tilt feel
