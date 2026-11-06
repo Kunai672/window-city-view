@@ -263,152 +263,148 @@ const laneTexture = generateLaneTexture();
 // ============================================================================
 // Room Interior (regular meshes, low count)
 // ============================================================================
+// Room dimensions and window parameters (shared with city generation for keep-out)
+const ROOM_WIDTH = 8;
+const ROOM_DEPTH = 6;
+const ROOM_HEIGHT = 3.5;
+const WALL_THICKNESS = 0.3;
+const WINDOW_WIDTH = 4;
+const WINDOW_HEIGHT = 2.2;
+const WINDOW_BOTTOM = 0.8;
+const WINDOW_TOP = WINDOW_BOTTOM + WINDOW_HEIGHT;
+const FRAME_DEPTH = 0.15;
+const FRAME_WIDTH = 0.12;
+// Window plane is at front wall + half thickness + frame depth + glass offset
+const WINDOW_PLANE_Z = ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.01;
+// Keep-out zone: no buildings within this distance from window plane
+const KEEP_OUT_DISTANCE = 25; // meters from window plane
+const KEEP_OUT_BOX = {
+  minX: -ROOM_WIDTH / 2 - 5,
+  maxX: ROOM_WIDTH / 2 + 5,
+  minZ: ROOM_DEPTH / 2 + WALL_THICKNESS / 2, // room front face
+  maxZ: WINDOW_PLANE_Z + KEEP_OUT_DISTANCE
+};
+
 function createRoom() {
   const roomGroup = new THREE.Group();
-  const roomWidth = 8;
-  const roomDepth = 6;
-  const roomHeight = 3.5;
-  const wallThickness = 0.3;
 
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xe8e0d8, roughness: 0.9 });
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.8 });
   const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xf5f0e8, roughness: 0.95 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x3d2b1f, roughness: 0.7 });
+  // Clear glass: very low opacity, no tint, minimal reflection
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x88ccff,
+    color: 0xffffff,
     metalness: 0,
     roughness: 0,
-    transmission: 0.9,
+    transmission: 0.98,
     thickness: 0.01,
     transparent: true,
-    opacity: 0.1,
+    opacity: 0.05,
     side: THREE.DoubleSide
   });
 
   // Floor
-  const floorGeo = new THREE.BoxGeometry(roomWidth, wallThickness, roomDepth);
+  const floorGeo = new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH);
   const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.set(0, -wallThickness / 2, 0);
+  floor.position.set(0, -WALL_THICKNESS / 2, 0);
   floor.receiveShadow = true;
   roomGroup.add(floor);
 
   // Ceiling
-  const ceilingGeo = new THREE.BoxGeometry(roomWidth, wallThickness, roomDepth);
+  const ceilingGeo = new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH);
   const ceiling = new THREE.Mesh(ceilingGeo, ceilingMat);
-  ceiling.position.set(0, roomHeight + wallThickness / 2, 0);
+  ceiling.position.set(0, ROOM_HEIGHT + WALL_THICKNESS / 2, 0);
   roomGroup.add(ceiling);
 
   // Back wall
-  const backWallGeo = new THREE.BoxGeometry(roomWidth, roomHeight, wallThickness);
+  const backWallGeo = new THREE.BoxGeometry(ROOM_WIDTH, ROOM_HEIGHT, WALL_THICKNESS);
   const backWall = new THREE.Mesh(backWallGeo, wallMat);
-  backWall.position.set(0, roomHeight / 2, -roomDepth / 2);
+  backWall.position.set(0, ROOM_HEIGHT / 2, -ROOM_DEPTH / 2);
   backWall.receiveShadow = true;
   roomGroup.add(backWall);
 
   // Side walls
-  const sideWallGeo = new THREE.BoxGeometry(wallThickness, roomHeight, roomDepth);
+  const sideWallGeo = new THREE.BoxGeometry(WALL_THICKNESS, ROOM_HEIGHT, ROOM_DEPTH);
   const leftWall = new THREE.Mesh(sideWallGeo, wallMat);
-  leftWall.position.set(-roomWidth / 2, roomHeight / 2, 0);
+  leftWall.position.set(-ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0);
   leftWall.receiveShadow = true;
   roomGroup.add(leftWall);
   const rightWall = new THREE.Mesh(sideWallGeo, wallMat);
-  rightWall.position.set(roomWidth / 2, roomHeight / 2, 0);
+  rightWall.position.set(ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0);
   rightWall.receiveShadow = true;
   roomGroup.add(rightWall);
 
   // Front wall with window opening
-  const windowWidth = 4;
-  const windowHeight = 2.2;
-  const windowBottom = 0.8;
-  const windowTop = windowBottom + windowHeight;
-
-  if (windowBottom > 0) {
-    const geo = new THREE.BoxGeometry(roomWidth, windowBottom, wallThickness);
+  if (WINDOW_BOTTOM > 0) {
+    const geo = new THREE.BoxGeometry(ROOM_WIDTH, WINDOW_BOTTOM, WALL_THICKNESS);
     const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(0, windowBottom / 2, roomDepth / 2);
+    mesh.position.set(0, WINDOW_BOTTOM / 2, ROOM_DEPTH / 2);
     mesh.receiveShadow = true;
     roomGroup.add(mesh);
   }
-  const topWallHeight = roomHeight - windowTop;
+  const topWallHeight = ROOM_HEIGHT - WINDOW_TOP;
   if (topWallHeight > 0) {
-    const geo = new THREE.BoxGeometry(roomWidth, topWallHeight, wallThickness);
+    const geo = new THREE.BoxGeometry(ROOM_WIDTH, topWallHeight, WALL_THICKNESS);
     const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(0, windowTop + topWallHeight / 2, roomDepth / 2);
+    mesh.position.set(0, WINDOW_TOP + topWallHeight / 2, ROOM_DEPTH / 2);
     mesh.receiveShadow = true;
     roomGroup.add(mesh);
   }
-  const leftSegWidth = (roomWidth - windowWidth) / 2;
+  const leftSegWidth = (ROOM_WIDTH - WINDOW_WIDTH) / 2;
   if (leftSegWidth > 0) {
-    const geo = new THREE.BoxGeometry(leftSegWidth, windowHeight, wallThickness);
+    const geo = new THREE.BoxGeometry(leftSegWidth, WINDOW_HEIGHT, WALL_THICKNESS);
     const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(-roomWidth / 2 + leftSegWidth / 2, windowBottom + windowHeight / 2, roomDepth / 2);
+    mesh.position.set(-ROOM_WIDTH / 2 + leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2);
     mesh.receiveShadow = true;
     roomGroup.add(mesh);
   }
   if (leftSegWidth > 0) {
-    const geo = new THREE.BoxGeometry(leftSegWidth, windowHeight, wallThickness);
+    const geo = new THREE.BoxGeometry(leftSegWidth, WINDOW_HEIGHT, WALL_THICKNESS);
     const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(roomWidth / 2 - leftSegWidth / 2, windowBottom + windowHeight / 2, roomDepth / 2);
+    mesh.position.set(ROOM_WIDTH / 2 - leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2);
     mesh.receiveShadow = true;
     roomGroup.add(mesh);
   }
 
   // Window frame
-  const frameDepth = 0.15;
-  const frameWidth = 0.12;
-  const frameBottomGeo = new THREE.BoxGeometry(windowWidth + frameWidth * 2, frameWidth, frameDepth);
+  const frameBottomGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2, FRAME_WIDTH, FRAME_DEPTH);
   const frameBottom = new THREE.Mesh(frameBottomGeo, frameMat);
-  frameBottom.position.set(0, windowBottom - frameWidth / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
+  frameBottom.position.set(0, WINDOW_BOTTOM - FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
   frameBottom.castShadow = true;
   roomGroup.add(frameBottom);
   const frameTop = new THREE.Mesh(frameBottomGeo, frameMat);
-  frameTop.position.set(0, windowTop + frameWidth / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
+  frameTop.position.set(0, WINDOW_TOP + FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
   frameTop.castShadow = true;
   roomGroup.add(frameTop);
-  const frameSideGeo = new THREE.BoxGeometry(frameWidth, windowHeight + frameWidth * 2, frameDepth);
+  const frameSideGeo = new THREE.BoxGeometry(FRAME_WIDTH, WINDOW_HEIGHT + FRAME_WIDTH * 2, FRAME_DEPTH);
   const frameLeft = new THREE.Mesh(frameSideGeo, frameMat);
-  frameLeft.position.set(-windowWidth / 2 - frameWidth / 2, windowBottom + windowHeight / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
+  frameLeft.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
   frameLeft.castShadow = true;
   roomGroup.add(frameLeft);
   const frameRight = new THREE.Mesh(frameSideGeo, frameMat);
-  frameRight.position.set(windowWidth / 2 + frameWidth / 2, windowBottom + windowHeight / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
+  frameRight.position.set(WINDOW_WIDTH / 2 + FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
   frameRight.castShadow = true;
   roomGroup.add(frameRight);
 
-  // Muntin bars
-  const muntinCount = 2;
-  const muntinGeo = new THREE.BoxGeometry(0.05, windowHeight, frameDepth);
-  for (let i = 1; i <= muntinCount; i++) {
-    const x = -windowWidth / 2 + (windowWidth / (muntinCount + 1)) * i;
-    const muntin = new THREE.Mesh(muntinGeo, frameMat);
-    muntin.position.set(x, windowBottom + windowHeight / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
-    muntin.castShadow = true;
-    roomGroup.add(muntin);
-  }
-  const hmuntinGeo = new THREE.BoxGeometry(windowWidth, 0.05, frameDepth);
-  const hmuntin = new THREE.Mesh(hmuntinGeo, frameMat);
-  hmuntin.position.set(0, windowBottom + windowHeight / 2, roomDepth / 2 + wallThickness / 2 + frameDepth / 2);
-  hmuntin.castShadow = true;
-  roomGroup.add(hmuntin);
-
-  // Window glass
-  const glassGeo = new THREE.PlaneGeometry(windowWidth, windowHeight);
+  // Window glass (clear, no muntins)
+  const glassGeo = new THREE.PlaneGeometry(WINDOW_WIDTH, WINDOW_HEIGHT);
   const glass = new THREE.Mesh(glassGeo, glassMat);
-  glass.position.set(0, windowBottom + windowHeight / 2, roomDepth / 2 + wallThickness / 2 + frameDepth + 0.01);
+  glass.position.set(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.01);
   glass.renderOrder = 1;
   roomGroup.add(glass);
 
   // Window sill (interior)
-  const sillGeo = new THREE.BoxGeometry(windowWidth + frameWidth * 2 + 0.2, 0.08, 0.25);
+  const sillGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.2, 0.08, 0.25);
   const sill = new THREE.Mesh(sillGeo, frameMat);
-  sill.position.set(0, windowBottom - 0.04, roomDepth / 2 + wallThickness / 2 - 0.05);
+  sill.position.set(0, WINDOW_BOTTOM - 0.04, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 - 0.05);
   sill.castShadow = true;
   roomGroup.add(sill);
 
   // Window sill (exterior)
-  const extSillGeo = new THREE.BoxGeometry(windowWidth + frameWidth * 2 + 0.3, 0.1, 0.35);
+  const extSillGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.1, 0.35);
   const extSill = new THREE.Mesh(extSillGeo, frameMat);
-  extSill.position.set(0, windowBottom - 0.05, roomDepth / 2 + wallThickness / 2 + frameDepth + 0.15);
+  extSill.position.set(0, WINDOW_BOTTOM - 0.05, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.15);
   extSill.castShadow = true;
   roomGroup.add(extSill);
 
@@ -499,6 +495,16 @@ function createCity() {
   // Buildings - collect per texture variant for InstancedMesh
   const buildingsByVariant = new Map(); // variantIndex -> { positions: [], scales: [], heights: [], roofDetails: [] }
 
+  // Helper: check if building AABB intersects keep-out zone
+  function buildingIntersectsKeepOut(bx, bz, bw, bd) {
+    const bMinX = bx - bw / 2;
+    const bMaxX = bx + bw / 2;
+    const bMinZ = bz - bd / 2;
+    const bMaxZ = bz + bd / 2;
+    return !(bMaxX <= KEEP_OUT_BOX.minX || bMinX >= KEEP_OUT_BOX.maxX ||
+             bMaxZ <= KEEP_OUT_BOX.minZ || bMinZ >= KEEP_OUT_BOX.maxZ);
+  }
+
   for (let i = 0; i < gridLines.length - 1; i++) {
     for (let j = 0; j < gridLines.length - 1; j++) {
       const x1 = gridLines[i] + ROAD_WIDTH / 2 + SIDEWALK_WIDTH;
@@ -518,6 +524,12 @@ function createCity() {
         const bh = randFloat(10, 90);
         const bx = randFloat(x1 + bw/2, x2 - bw/2);
         const bz = randFloat(z1 + bd/2, z2 - bd/2);
+        
+        // Enforce keep-out zone: skip if building would intersect
+        if (buildingIntersectsKeepOut(bx, bz, bw, bd)) {
+          continue;
+        }
+
         const variant = randInt(0, FACADE_TEXTURE_VARIANTS - 1);
         const hasRoofDetail = rand() < 0.3;
         const roofDetailW = hasRoofDetail ? randFloat(2, bw * 0.6) : 0;
@@ -535,6 +547,21 @@ function createCity() {
         arr.heights.push(bh);
         arr.roofDetails.push(hasRoofDetail ? 1 : 0, roofDetailW, roofDetailH, roofDetailD, roofDetailX, roofDetailZ);
         buildingCount++;
+      }
+    }
+  }
+
+  // Verification: assert no building AABB intersects keep-out zone (expanded room AABB)
+  // This runs after all buildings are placed
+  for (const [variant, data] of buildingsByVariant) {
+    const count = data.positions.length / 3;
+    for (let i = 0; i < count; i++) {
+      const x = data.positions[i * 3];
+      const z = data.positions[i * 3 + 2];
+      const sx = data.scales[i * 3];
+      const sz = data.scales[i * 3 + 2];
+      if (buildingIntersectsKeepOut(x, z, sx, sz)) {
+        console.error('ASSERTION FAILED: Building intersects keep-out zone!', { x, z, sx, sz });
       }
     }
   }
@@ -963,7 +990,70 @@ function init() {
   const ambient = new THREE.AmbientLight(0x6688aa, 0.3);
   scene.add(ambient);
 
+  // Ground plane covering room footprint and extending outward (prevents void under room)
+  const groundGeo = new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT);
+  const groundMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 1.0 });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.01; // just below room floor
+  ground.receiveShadow = true;
+  scene.add(ground);
+
   window.addEventListener('resize', onResize);
+
+  // Camera parameters for smooth motion
+  const CAMERA_DISTANCE_FROM_WINDOW = 1.3; // meters from window plane
+  const CAMERA_HEIGHT = 0.7; // slightly below sill height (0.8)
+  const CAMERA_FOV = 68;
+  const cameraBaseZ = WINDOW_PLANE_Z - CAMERA_DISTANCE_FROM_WINDOW;
+  
+  // Target point for camera to look at (center of window, slightly outward)
+  const lookTarget = new THREE.Vector3(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, WINDOW_PLANE_Z + 50);
+  
+  // Camera motion parameters
+  const PAN_AMPLITUDE = THREE.MathUtils.degToRad(3); // ±3 degrees
+  const TILT_AMPLITUDE = THREE.MathUtils.degToRad(2); // ±2 degrees
+  const PAN_PERIOD = 12.0; // seconds
+  const TILT_PERIOD = 9.0; // seconds
+  const DRIFT_AMPLITUDE = 0.08; // meters
+  const DRIFT_PERIOD_X = 15.0;
+  const DRIFT_PERIOD_Y = 11.0;
+  const DRIFT_PERIOD_Z = 13.0;
+
+  const aspect = window.innerWidth / window.innerHeight;
+  camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.1, 500);
+  camera.position.set(0, CAMERA_HEIGHT, cameraBaseZ);
+  camera.lookAt(lookTarget);
+
+  const room = createRoom();
+  scene.add(room);
+
+  const city = createCity();
+  scene.add(city);
+
+  const carGroup = createCars(city);
+  scene.add(carGroup);
+
+  const pedGroup = createPedestrians(city);
+  scene.add(pedGroup);
+
+  const hemiLight = new THREE.HemisphereLight(0xffffee, 0x444466, 0.8);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xffffee, 2.5);
+  sunLight.position.set(100, 150, 50);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 2048;
+  sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 400;
+  sunLight.shadow.camera.left = -200;
+  sunLight.shadow.camera.right = 200;
+  sunLight.shadow.camera.top = 200;
+  sunLight.shadow.camera.bottom = -200;
+  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.normalBias = 0.02;
+  scene.add(sunLight);
 
   let lastTime = performance.now();
   function animate(time) {
@@ -973,9 +1063,29 @@ function init() {
     updateCars(delta);
     updatePedestrians(delta);
 
-    const swayAmount = 0.02;
-    camera.position.x += (Math.sin(time * 0.0003) * swayAmount - camera.position.x) * 0.01;
-    camera.position.y += (Math.cos(time * 0.0005) * swayAmount * 0.5 + 1.6 - camera.position.y) * 0.01;
+    // Smooth camera motion: sinusoidal look-around + slight positional drift
+    const t = time * 0.001; // seconds
+    
+    // Pan (yaw) and tilt (pitch) oscillations
+    const panAngle = Math.sin(t * (2 * Math.PI / PAN_PERIOD)) * PAN_AMPLITUDE;
+    const tiltAngle = Math.cos(t * (2 * Math.PI / TILT_PERIOD)) * TILT_AMPLITUDE;
+    
+    // Positional drift
+    const driftX = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_X)) * DRIFT_AMPLITUDE;
+    const driftY = Math.cos(t * (2 * Math.PI / DRIFT_PERIOD_Y)) * DRIFT_AMPLITUDE * 0.5;
+    const driftZ = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_Z)) * DRIFT_AMPLITUDE * 0.3;
+    
+    // Update camera position with drift
+    camera.position.x = driftX;
+    camera.position.y = CAMERA_HEIGHT + driftY;
+    camera.position.z = cameraBaseZ + driftZ;
+    
+    // Compute look-at target with pan/tilt
+    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), panAngle);
+    forward.applyAxisAngle(new THREE.Vector3(1, 0, 0), -tiltAngle);
+    const target = new THREE.Vector3().copy(camera.position).add(forward.multiplyScalar(100));
+    target.y += tiltAngle * 50; // slight vertical offset for tilt feel
+    camera.lookAt(target);
 
     renderer.render(scene, camera);
 
@@ -993,7 +1103,10 @@ function init() {
     buildingCount,
     carCount,
     personCount,
-    drawCalls: 0
+    drawCalls: 0,
+    clearanceM: KEEP_OUT_DISTANCE,
+    fov: CAMERA_FOV,
+    cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW
   };
   window.__stats = () => ({
     seed: SEED,
