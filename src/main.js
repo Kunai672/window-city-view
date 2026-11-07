@@ -1229,7 +1229,9 @@ function init() {
   }
   requestAnimationFrame(animate);
 
-  window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch } };
+  window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch }, carPositions: () => carAnimData.map(c => ({x: c.x, z: c.z})), pedPositions: () => pedAnimData.map(p => ({x: p.x, z: p.z})) };
+  window.__carAnimData = carAnimData;
+  window.__pedAnimData = pedAnimData;
   window.__stats = () => ({ seed: SEED, buildingCount, carCount, personCount, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines });
   window.__ready = true;
 
