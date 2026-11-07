@@ -116,10 +116,9 @@ function randFloat(min, max) { return rand() * (max - min) + min; }
 function randChoice(arr) { return arr[randInt(0, arr.length - 1)]; }
 
 // ============================================================================
-// Global scene state for debug hook
+// Global scene state
 // ============================================================================
 let scene, camera, renderer;
-let buildingMeshes = [], carMeshes = [], pedestrianMeshes = [];
 let buildingCount = 0, carCount = 0, personCount = 0;
 const CITY_EXTENT = 400;
 const BLOCK_SIZE_MIN = 24;
@@ -127,15 +126,26 @@ const BLOCK_SIZE_MAX = 40;
 const ROAD_WIDTH = 9;
 const SIDEWALK_WIDTH = 3;
 
-// InstancedMesh refs for animation
-const carInstances = [];
-const pedInstances = [];
+// Car/pedestrian animation data (for instanced meshes)
+const carAnimData = [];
+const pedAnimData = [];
+
+// Mouse drag camera control state
+let isDragging = false;
+let dragStartX = 0, dragStartY = 0;
+let targetYaw = 0, targetPitch = 0;
+let currentYaw = 0, currentPitch = 0;
+const YAW_CLAMP = THREE.MathUtils.degToRad(70);
+const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-25);
+const PITCH_CLAMP_MAX = THREE.MathUtils.degToRad(35);
+const DRAG_SENSITIVITY = 0.004;
+const LERP_FACTOR = 0.1;
 
 // ============================================================================
-// Facade texture generation (shared canvas textures)
+// Facade texture generation
 // ============================================================================
 const facadeTextures = [];
-const FACADE_TEXTURE_VARIANTS = 6;
+const FACADE_TEXTURE_VARIANTS = 8; // Reduced variants for fewer draw calls
 const TEXTURE_SIZE = 512;
 
 function generateFacadeTexture(variant) {
@@ -144,12 +154,61 @@ function generateFacadeTexture(variant) {
   canvas.height = TEXTURE_SIZE;
   const ctx = canvas.getContext('2d');
 
-  const hue = randFloat(0, 60);
-  const saturation = randFloat(10, 30);
-  const lightness = randFloat(40, 70);
-  const baseColor = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+  const style = variant % 4;
+  let baseColor, unlitColor;
+
+  if (style === 0) { // Warm brick/stone
+    const hue = randFloat(5, 35);
+    const saturation = randFloat(20, 50);
+    const lightness = randFloat(35, 65);
+    baseColor = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+    unlitColor = `hsl(220, 30%, 10%)`;
+  } else if (style === 1) { // Cool concrete/modern
+    const hue = randFloat(190, 230);
+    const saturation = randFloat(5, 20);
+    const lightness = randFloat(45, 75);
+    baseColor = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+    unlitColor = `hsl(210, 40%, 15%)`;
+  } else if (style === 2) { // Glass curtain wall
+    const hue = randFloat(190, 220);
+    const saturation = randFloat(10, 40);
+    const lightness = randFloat(30, 55);
+    baseColor = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+    unlitColor = `hsl(200, 50%, 20%)`;
+  } else { // Mixed/eclectic
+    const hue = randFloat(0, 60);
+    const saturation = randFloat(15, 40);
+    const lightness = randFloat(40, 70);
+    baseColor = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+    unlitColor = `hsl(220, 25%, 12%)`;
+  }
+
   ctx.fillStyle = baseColor;
   ctx.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+
+  if (style === 0) { // Brick courses
+    ctx.strokeStyle = `rgba(0,0,0,${randFloat(0.05, 0.12)})`;
+    ctx.lineWidth = 1;
+    for (let y = 0; y < TEXTURE_SIZE; y += randInt(18, 28)) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(TEXTURE_SIZE, y); ctx.stroke();
+    }
+    ctx.strokeStyle = `rgba(0,0,0,${randFloat(0.03, 0.08)})`;
+    for (let x = 0; x < TEXTURE_SIZE; x += randInt(50, 80)) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, TEXTURE_SIZE); ctx.stroke();
+    }
+  } else if (style === 1) { // Concrete panel joints
+    ctx.strokeStyle = `rgba(0,0,0,${randFloat(0.04, 0.1)})`;
+    ctx.lineWidth = 2;
+    const panelW = randInt(60, 120); const panelH = randInt(80, 160);
+    for (let x = 0; x < TEXTURE_SIZE; x += panelW) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, TEXTURE_SIZE); ctx.stroke(); }
+    for (let y = 0; y < TEXTURE_SIZE; y += panelH) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(TEXTURE_SIZE, y); ctx.stroke(); }
+  } else if (style === 2) { // Glass mullions
+    ctx.strokeStyle = `rgba(255,255,255,${randFloat(0.05, 0.12)})`;
+    ctx.lineWidth = 1;
+    const mullionW = randInt(40, 80); const mullionH = randInt(60, 120);
+    for (let x = 0; x < TEXTURE_SIZE; x += mullionW) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, TEXTURE_SIZE); ctx.stroke(); }
+    for (let y = 0; y < TEXTURE_SIZE; y += mullionH) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(TEXTURE_SIZE, y); ctx.stroke(); }
+  }
 
   const windowRows = randInt(8, 20);
   const windowCols = randInt(4, 10);
@@ -158,16 +217,17 @@ function generateFacadeTexture(variant) {
   const gapX = (TEXTURE_SIZE - windowWidth * windowCols) / (windowCols + 1);
   const gapY = (TEXTURE_SIZE - windowHeight * windowRows) / (windowRows + 1);
 
+  const litProbability = 0.7;
+
   for (let row = 0; row < windowRows; row++) {
     for (let col = 0; col < windowCols; col++) {
-      const lit = rand() < 0.3;
+      const lit = rand() < litProbability;
       if (lit) {
-        const warmth = randFloat(40, 60);
+        const warmth = randFloat(35, 55);
         const brightness = randFloat(70, 95);
-        ctx.fillStyle = `hsl(${warmth}, 80%, ${brightness}%)`;
+        ctx.fillStyle = `hsl(${warmth}, 85%, ${brightness}%)`;
       } else {
-        const darkness = randFloat(5, 20);
-        ctx.fillStyle = `hsl(220, 20%, ${darkness}%)`;
+        ctx.fillStyle = unlitColor;
       }
       const x = gapX + col * (windowWidth + gapX);
       const y = gapY + row * (windowHeight + gapY);
@@ -175,7 +235,7 @@ function generateFacadeTexture(variant) {
     }
   }
 
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 300; i++) {
     ctx.fillStyle = `rgba(0,0,0,${randFloat(0.02, 0.08)})`;
     ctx.fillRect(rand() * TEXTURE_SIZE, rand() * TEXTURE_SIZE, randInt(1, 4), randInt(1, 4));
   }
@@ -195,230 +255,176 @@ for (let i = 0; i < FACADE_TEXTURE_VARIANTS; i++) {
 // Road texture
 function generateRoadTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = 512; canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#2a2a2a';
-  ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 1000; i++) {
-    ctx.fillStyle = `rgba(255,255,255,${randFloat(0.01, 0.03)})`;
+  ctx.fillStyle = '#1e1e1e'; ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 3000; i++) {
+    const b = randFloat(20, 50); ctx.fillStyle = `rgb(${b},${b},${b})`;
     ctx.fillRect(rand() * 512, rand() * 512, 1, 1);
   }
+  ctx.strokeStyle = `rgba(0,0,0,0.3)`; ctx.lineWidth = 1;
+  for (let i = 0; i < 15; i++) {
+    ctx.beginPath(); ctx.moveTo(rand() * 512, rand() * 512);
+    for (let j = 0; j < 5; j++) ctx.lineTo(rand() * 512, rand() * 512);
+    ctx.stroke();
+  }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 10);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8); tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-
 const roadTexture = generateRoadTexture();
 
 // Sidewalk texture
 function generateSidewalkTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = 512; canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#a0a0a0';
-  ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 500; i++) {
-    ctx.fillStyle = `rgba(0,0,0,${randFloat(0.02, 0.06)})`;
-    ctx.fillRect(rand() * 512, rand() * 512, randInt(1, 8), randInt(1, 8));
+  ctx.fillStyle = '#b8b8b0'; ctx.fillRect(0, 0, 512, 512);
+  ctx.strokeStyle = `rgba(80,80,70,0.4)`; ctx.lineWidth = 1.5;
+  const paverSize = 48;
+  for (let x = 0; x < 512; x += paverSize) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke(); }
+  for (let y = 0; y < 512; y += paverSize) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke(); }
+  for (let i = 0; i < 800; i++) {
+    ctx.fillStyle = `rgba(60,60,50,${randFloat(0.03, 0.08)})`;
+    ctx.fillRect(rand() * 512, rand() * 512, randInt(2, 12), randInt(2, 12));
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(20, 20);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 16); tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-
 const sidewalkTexture = generateSidewalkTexture();
 
 // Lane marking texture
 function generateLaneTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 32;
+  canvas.width = 512; canvas.height = 64;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#2a2a2a';
-  ctx.fillRect(0, 0, 512, 32);
+  ctx.fillStyle = '#1e1e1e'; ctx.fillRect(0, 0, 512, 64);
+  ctx.fillStyle = '#ffcc00';
+  for (let x = 0; x < 512; x += 70) ctx.fillRect(x, 24, 40, 6);
   ctx.fillStyle = '#ffffff';
-  const dashLength = 32;
-  const gapLength = 24;
-  for (let x = 0; x < 512; x += dashLength + gapLength) {
-    ctx.fillRect(x, 14, dashLength, 4);
-  }
+  ctx.fillRect(0, 4, 512, 3); ctx.fillRect(0, 57, 512, 3);
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.repeat.set(20, 1);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(16, 1); tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-
 const laneTexture = generateLaneTexture();
 
+// Crosswalk texture
+function generateCrosswalkTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#1e1e1e'; ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#ffffff';
+  for (let x = 0; x < 512; x += 40) ctx.fillRect(x, 0, 24, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(8, 1); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const crosswalkTexture = generateCrosswalkTexture();
+
 // ============================================================================
-// Room Interior (regular meshes, low count)
+// Room Interior
 // ============================================================================
-// Room dimensions and window parameters (shared with city generation for keep-out)
-const ROOM_WIDTH = 8;
-const ROOM_DEPTH = 6;
-const ROOM_HEIGHT = 3.5;
+const ROOM_WIDTH = 8; const ROOM_DEPTH = 6; const ROOM_HEIGHT = 3.5;
 const WALL_THICKNESS = 0.3;
-const WINDOW_WIDTH = 4;
-const WINDOW_HEIGHT = 2.2;
-const WINDOW_BOTTOM = 0.8;
+const WINDOW_WIDTH = 4; const WINDOW_HEIGHT = 2.2; const WINDOW_BOTTOM = 1.2;
 const WINDOW_TOP = WINDOW_BOTTOM + WINDOW_HEIGHT;
-const FRAME_DEPTH = 0.15;
-const FRAME_WIDTH = 0.12;
-// Window plane is at front wall + half thickness + frame depth + glass offset
+const FRAME_DEPTH = 0.15; const FRAME_WIDTH = 0.12;
 const WINDOW_PLANE_Z = ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.01;
-// Keep-out zone: no buildings within this distance from window plane
-const KEEP_OUT_DISTANCE = 25; // meters from window plane
+const KEEP_OUT_DISTANCE = 25;
 const KEEP_OUT_BOX = {
-  minX: -ROOM_WIDTH / 2 - 5,
-  maxX: ROOM_WIDTH / 2 + 5,
-  minZ: ROOM_DEPTH / 2 + WALL_THICKNESS / 2, // room front face
+  minX: -ROOM_WIDTH / 2 - 5, maxX: ROOM_WIDTH / 2 + 5,
+  minZ: ROOM_DEPTH / 2 + WALL_THICKNESS / 2,
   maxZ: WINDOW_PLANE_Z + KEEP_OUT_DISTANCE
 };
 
 function createRoom() {
   const roomGroup = new THREE.Group();
-
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xe8e0d8, roughness: 0.9 });
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.8 });
   const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xf5f0e8, roughness: 0.95 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x3d2b1f, roughness: 0.7 });
-  // Clear glass: very low opacity, no tint, minimal reflection
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    metalness: 0,
-    roughness: 0,
-    transmission: 0.98,
-    thickness: 0.01,
-    transparent: true,
-    opacity: 0.05,
-    side: THREE.DoubleSide
+    color: 0xffffff, metalness: 0, roughness: 0, transmission: 0.98,
+    thickness: 0.01, transparent: true, opacity: 0.03, side: THREE.DoubleSide
   });
 
   // Floor
-  const floorGeo = new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH);
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.set(0, -WALL_THICKNESS / 2, 0);
-  floor.receiveShadow = true;
-  roomGroup.add(floor);
-
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH), floorMat);
+  floor.position.set(0, -WALL_THICKNESS / 2, 0); floor.receiveShadow = true; roomGroup.add(floor);
   // Ceiling
-  const ceilingGeo = new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH);
-  const ceiling = new THREE.Mesh(ceilingGeo, ceilingMat);
-  ceiling.position.set(0, ROOM_HEIGHT + WALL_THICKNESS / 2, 0);
-  roomGroup.add(ceiling);
-
+  const ceiling = new THREE.Mesh(new THREE.BoxGeometry(ROOM_WIDTH, WALL_THICKNESS, ROOM_DEPTH), ceilingMat);
+  ceiling.position.set(0, ROOM_HEIGHT + WALL_THICKNESS / 2, 0); roomGroup.add(ceiling);
   // Back wall
-  const backWallGeo = new THREE.BoxGeometry(ROOM_WIDTH, ROOM_HEIGHT, WALL_THICKNESS);
-  const backWall = new THREE.Mesh(backWallGeo, wallMat);
-  backWall.position.set(0, ROOM_HEIGHT / 2, -ROOM_DEPTH / 2);
-  backWall.receiveShadow = true;
-  roomGroup.add(backWall);
-
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(ROOM_WIDTH, ROOM_HEIGHT, WALL_THICKNESS), wallMat);
+  backWall.position.set(0, ROOM_HEIGHT / 2, -ROOM_DEPTH / 2); backWall.receiveShadow = true; roomGroup.add(backWall);
   // Side walls
   const sideWallGeo = new THREE.BoxGeometry(WALL_THICKNESS, ROOM_HEIGHT, ROOM_DEPTH);
-  const leftWall = new THREE.Mesh(sideWallGeo, wallMat);
-  leftWall.position.set(-ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0);
-  leftWall.receiveShadow = true;
-  roomGroup.add(leftWall);
-  const rightWall = new THREE.Mesh(sideWallGeo, wallMat);
-  rightWall.position.set(ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0);
-  rightWall.receiveShadow = true;
-  roomGroup.add(rightWall);
+  const leftWall = new THREE.Mesh(sideWallGeo, wallMat); leftWall.position.set(-ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0); leftWall.receiveShadow = true; roomGroup.add(leftWall);
+  const rightWall = new THREE.Mesh(sideWallGeo, wallMat); rightWall.position.set(ROOM_WIDTH / 2, ROOM_HEIGHT / 2, 0); rightWall.receiveShadow = true; roomGroup.add(rightWall);
 
   // Front wall with window opening
   if (WINDOW_BOTTOM > 0) {
     const geo = new THREE.BoxGeometry(ROOM_WIDTH, WINDOW_BOTTOM, WALL_THICKNESS);
-    const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(0, WINDOW_BOTTOM / 2, ROOM_DEPTH / 2);
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
+    const mesh = new THREE.Mesh(geo, wallMat); mesh.position.set(0, WINDOW_BOTTOM / 2, ROOM_DEPTH / 2); mesh.receiveShadow = true; roomGroup.add(mesh);
   }
   const topWallHeight = ROOM_HEIGHT - WINDOW_TOP;
   if (topWallHeight > 0) {
     const geo = new THREE.BoxGeometry(ROOM_WIDTH, topWallHeight, WALL_THICKNESS);
-    const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(0, WINDOW_TOP + topWallHeight / 2, ROOM_DEPTH / 2);
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
+    const mesh = new THREE.Mesh(geo, wallMat); mesh.position.set(0, WINDOW_TOP + topWallHeight / 2, ROOM_DEPTH / 2); mesh.receiveShadow = true; roomGroup.add(mesh);
   }
   const leftSegWidth = (ROOM_WIDTH - WINDOW_WIDTH) / 2;
   if (leftSegWidth > 0) {
     const geo = new THREE.BoxGeometry(leftSegWidth, WINDOW_HEIGHT, WALL_THICKNESS);
-    const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(-ROOM_WIDTH / 2 + leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2);
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
-  }
-  if (leftSegWidth > 0) {
-    const geo = new THREE.BoxGeometry(leftSegWidth, WINDOW_HEIGHT, WALL_THICKNESS);
-    const mesh = new THREE.Mesh(geo, wallMat);
-    mesh.position.set(ROOM_WIDTH / 2 - leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2);
-    mesh.receiveShadow = true;
-    roomGroup.add(mesh);
+    let mesh = new THREE.Mesh(geo, wallMat); mesh.position.set(-ROOM_WIDTH / 2 + leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2); mesh.receiveShadow = true; roomGroup.add(mesh);
+    mesh = new THREE.Mesh(geo, wallMat); mesh.position.set(ROOM_WIDTH / 2 - leftSegWidth / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2); mesh.receiveShadow = true; roomGroup.add(mesh);
   }
 
   // Window frame
   const frameBottomGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2, FRAME_WIDTH, FRAME_DEPTH);
-  const frameBottom = new THREE.Mesh(frameBottomGeo, frameMat);
-  frameBottom.position.set(0, WINDOW_BOTTOM - FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
-  frameBottom.castShadow = true;
-  roomGroup.add(frameBottom);
-  const frameTop = new THREE.Mesh(frameBottomGeo, frameMat);
-  frameTop.position.set(0, WINDOW_TOP + FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
-  frameTop.castShadow = true;
-  roomGroup.add(frameTop);
+  let frame = new THREE.Mesh(frameBottomGeo, frameMat); frame.position.set(0, WINDOW_BOTTOM - FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
+  frame = new THREE.Mesh(frameBottomGeo, frameMat); frame.position.set(0, WINDOW_TOP + FRAME_WIDTH / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
   const frameSideGeo = new THREE.BoxGeometry(FRAME_WIDTH, WINDOW_HEIGHT + FRAME_WIDTH * 2, FRAME_DEPTH);
-  const frameLeft = new THREE.Mesh(frameSideGeo, frameMat);
-  frameLeft.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
-  frameLeft.castShadow = true;
-  roomGroup.add(frameLeft);
-  const frameRight = new THREE.Mesh(frameSideGeo, frameMat);
-  frameRight.position.set(WINDOW_WIDTH / 2 + FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
-  frameRight.castShadow = true;
-  roomGroup.add(frameRight);
+  frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
+  frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(WINDOW_WIDTH / 2 + FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
 
-  // Window glass (clear, no muntins)
-  const glassGeo = new THREE.PlaneGeometry(WINDOW_WIDTH, WINDOW_HEIGHT);
-  const glass = new THREE.Mesh(glassGeo, glassMat);
-  glass.position.set(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.01);
-  glass.renderOrder = 1;
-  roomGroup.add(glass);
+  // Window glass
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW_WIDTH, WINDOW_HEIGHT), glassMat);
+  glass.position.set(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.01); glass.renderOrder = 1; roomGroup.add(glass);
 
-  // Window sill (interior)
-  const sillGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.2, 0.08, 0.25);
-  const sill = new THREE.Mesh(sillGeo, frameMat);
-  sill.position.set(0, WINDOW_BOTTOM - 0.04, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 - 0.05);
-  sill.castShadow = true;
-  roomGroup.add(sill);
+  // Sills
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.1, 0.3), frameMat);
+  sill.position.set(0, WINDOW_BOTTOM - 0.05, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 - 0.05); sill.castShadow = true; roomGroup.add(sill);
+  const extSill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.4, 0.12, 0.4), frameMat);
+  extSill.position.set(0, WINDOW_BOTTOM - 0.06, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.2); extSill.castShadow = true; roomGroup.add(extSill);
 
-  // Window sill (exterior)
-  const extSillGeo = new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.1, 0.35);
-  const extSill = new THREE.Mesh(extSillGeo, frameMat);
-  extSill.position.set(0, WINDOW_BOTTOM - 0.05, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.15);
-  extSill.castShadow = true;
-  roomGroup.add(extSill);
+  // Plant on sill
+  const plantGroup = new THREE.Group();
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.18, 12), new THREE.MeshStandardMaterial({ color: 0x8b4513, roughness: 0.9 }));
+  pot.position.set(-WINDOW_WIDTH / 3, WINDOW_BOTTOM + 0.04, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 - 0.1); pot.castShadow = true; plantGroup.add(pot);
+  const foliage = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), new THREE.MeshStandardMaterial({ color: 0x2d5a27, roughness: 0.9 }));
+  foliage.position.set(-WINDOW_WIDTH / 3, WINDOW_BOTTOM + 0.2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 - 0.1); foliage.castShadow = true; plantGroup.add(foliage);
+  roomGroup.add(plantGroup);
+
+  // Curtain hint
+  const curtain = new THREE.Mesh(new THREE.PlaneGeometry(0.5, WINDOW_HEIGHT * 0.9), new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.95, side: THREE.DoubleSide, transparent: true, opacity: 0.4 }));
+  curtain.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH - 0.02, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2 + 0.02); curtain.rotation.y = Math.PI / 2; roomGroup.add(curtain);
 
   return roomGroup;
 }
 
 // ============================================================================
-// City Generation - Returns road/sidewalk data and creates InstancedMeshes for buildings
+// City Generation
 // ============================================================================
 function createCity() {
   const cityGroup = new THREE.Group();
-  const roads = [];
-  const sidewalks = [];
-  const laneMarkings = [];
+  const roads = []; const sidewalks = []; const laneMarkings = []; const crosswalks = []; const streetLamps = [];
 
   // Generate street grid
   const gridLines = [];
@@ -427,80 +433,116 @@ function createCity() {
     gridLines.push(pos);
     pos += randInt(BLOCK_SIZE_MIN, BLOCK_SIZE_MAX) + ROAD_WIDTH + SIDEWALK_WIDTH * 2;
   }
-  if (gridLines[gridLines.length - 1] < CITY_EXTENT / 2 - 50) {
-    gridLines.push(CITY_EXTENT / 2);
-  }
+  if (gridLines[gridLines.length - 1] < CITY_EXTENT / 2 - 50) gridLines.push(CITY_EXTENT / 2);
 
   const roadThickness = 0.1;
-  const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture, roughness: 0.9, color: 0x333333 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTexture, roughness: 0.95, color: 0x999999 });
-  const laneMat = new THREE.MeshStandardMaterial({ map: laneTexture, transparent: true, opacity: 0.9, depthWrite: false });
+  const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture, roughness: 0.95, color: 0x222222 });
+  const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTexture, roughness: 0.95, color: 0xaaaaaa });
+  const laneMat = new THREE.MeshStandardMaterial({ map: laneTexture, transparent: true, opacity: 0.95, depthWrite: false });
+  const crosswalkMat = new THREE.MeshStandardMaterial({ map: crosswalkTexture, transparent: true, opacity: 0.95, depthWrite: false });
 
   // Horizontal roads
   for (const y of gridLines) {
-    const roadGeo = new THREE.PlaneGeometry(CITY_EXTENT, ROAD_WIDTH);
-    const road = new THREE.Mesh(roadGeo, roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(0, roadThickness, y);
-    road.receiveShadow = true;
-    cityGroup.add(road);
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(CITY_EXTENT, ROAD_WIDTH), roadMat);
+    road.rotation.x = -Math.PI / 2; road.position.set(0, roadThickness, y); road.receiveShadow = true; cityGroup.add(road);
     roads.push({ type: 'h', y, x1: -CITY_EXTENT/2, x2: CITY_EXTENT/2 });
 
     for (const side of [-1, 1]) {
-      const swGeo = new THREE.PlaneGeometry(CITY_EXTENT, SIDEWALK_WIDTH);
-      const sw = new THREE.Mesh(swGeo, sidewalkMat);
-      sw.rotation.x = -Math.PI / 2;
-      sw.position.set(0, roadThickness + 0.01, y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2));
-      sw.receiveShadow = true;
-      cityGroup.add(sw);
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(CITY_EXTENT, SIDEWALK_WIDTH), sidewalkMat);
+      sw.rotation.x = -Math.PI / 2; sw.position.set(0, roadThickness + 0.01, y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2)); sw.receiveShadow = true; cityGroup.add(sw);
       sidewalks.push({ type: 'h', y: y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2), side });
     }
 
-    const laneGeo = new THREE.PlaneGeometry(CITY_EXTENT, 0.3);
-    const lane = new THREE.Mesh(laneGeo, laneMat);
-    lane.rotation.x = -Math.PI / 2;
-    lane.position.set(0, roadThickness + 0.02, y);
-    cityGroup.add(lane);
+    const lane = new THREE.Mesh(new THREE.PlaneGeometry(CITY_EXTENT, 0.4), laneMat);
+    lane.rotation.x = -Math.PI / 2; lane.position.set(0, roadThickness + 0.02, y); cityGroup.add(lane);
     laneMarkings.push({ type: 'h', y, dir: 1 });
+
+    for (const x of gridLines) {
+      const cw = new THREE.Mesh(new THREE.PlaneGeometry(SIDEWALK_WIDTH * 2 + ROAD_WIDTH, 4), crosswalkMat);
+      cw.rotation.x = -Math.PI / 2; cw.position.set(x, roadThickness + 0.03, y); cityGroup.add(cw);
+      crosswalks.push({ x, y, type: 'h' });
+    }
   }
 
   // Vertical roads
   for (const x of gridLines) {
-    const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH, CITY_EXTENT);
-    const road = new THREE.Mesh(roadGeo, roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(x, roadThickness, 0);
-    road.receiveShadow = true;
-    cityGroup.add(road);
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, CITY_EXTENT), roadMat);
+    road.rotation.x = -Math.PI / 2; road.position.set(x, roadThickness, 0); road.receiveShadow = true; cityGroup.add(road);
     roads.push({ type: 'v', x, z1: -CITY_EXTENT/2, z2: CITY_EXTENT/2 });
 
     for (const side of [-1, 1]) {
-      const swGeo = new THREE.PlaneGeometry(SIDEWALK_WIDTH, CITY_EXTENT);
-      const sw = new THREE.Mesh(swGeo, sidewalkMat);
-      sw.rotation.x = -Math.PI / 2;
-      sw.position.set(x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2), roadThickness + 0.01, 0);
-      sw.receiveShadow = true;
-      cityGroup.add(sw);
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(SIDEWALK_WIDTH, CITY_EXTENT), sidewalkMat);
+      sw.rotation.x = -Math.PI / 2; sw.position.set(x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2), roadThickness + 0.01, 0); sw.receiveShadow = true; cityGroup.add(sw);
       sidewalks.push({ type: 'v', x: x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2), side });
     }
 
-    const laneGeo = new THREE.PlaneGeometry(0.3, CITY_EXTENT);
-    const lane = new THREE.Mesh(laneGeo, laneMat);
-    lane.rotation.x = -Math.PI / 2;
-    lane.position.set(x, roadThickness + 0.02, 0);
-    cityGroup.add(lane);
+    const lane = new THREE.Mesh(new THREE.PlaneGeometry(0.4, CITY_EXTENT), laneMat);
+    lane.rotation.x = -Math.PI / 2; lane.position.set(x, roadThickness + 0.02, 0); cityGroup.add(lane);
     laneMarkings.push({ type: 'v', x, dir: 1 });
+
+    for (const y of gridLines) {
+      const cw = new THREE.Mesh(new THREE.PlaneGeometry(4, SIDEWALK_WIDTH * 2 + ROAD_WIDTH), crosswalkMat);
+      cw.rotation.x = -Math.PI / 2; cw.position.set(x, roadThickness + 0.03, y); cityGroup.add(cw);
+      crosswalks.push({ x, y, type: 'v' });
+    }
   }
 
-  // Buildings - collect per texture variant for InstancedMesh
-  const buildingsByVariant = new Map(); // variantIndex -> { positions: [], scales: [], heights: [], roofDetails: [] }
+  // Street lamps - fewer, only on major roads, every 40m
+  const lampPositions = [];
+  for (const y of gridLines) {
+    for (let x = -CITY_EXTENT/2; x < CITY_EXTENT/2; x += 40) {
+      if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && y > KEEP_OUT_BOX.minZ && y < KEEP_OUT_BOX.maxZ) continue;
+      for (const side of [-1, 1]) {
+        lampPositions.push({ x: x + randFloat(-2, 2), z: y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5 });
+      }
+    }
+  }
+  for (const x of gridLines) {
+    for (let z = -CITY_EXTENT/2; z < CITY_EXTENT/2; z += 40) {
+      if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && z > KEEP_OUT_BOX.minZ && z < KEEP_OUT_BOX.maxZ) continue;
+      for (const side of [-1, 1]) {
+        lampPositions.push({ x: x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, z: z + randFloat(-2, 2) });
+      }
+    }
+  }
 
-  // Helper: check if building AABB intersects keep-out zone
+  // Instanced street lamps
+  const lampPostGeo = new THREE.CylinderGeometry(0.08, 0.12, 6, 8);
+  const lampHeadGeo = new THREE.SphereGeometry(0.25, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+  const lampArmGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.5, 6);
+  const lampBulbGeo = new THREE.SphereGeometry(0.08, 8, 6);
+  const lampPostMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7, metalness: 0.5 });
+  const lampHeadMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.6 });
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff5e0 });
+
+  // Merge all lamp parts into one geometry per lamp, then instance
+  const lampGeos = [];
+  for (const lp of lampPositions) {
+    const parts = [];
+    const post = lampPostGeo.clone(); post.translate(0, 3, 0); parts.push(post);
+    const arm = lampArmGeo.clone(); arm.translate(lp.side * 0.75, 5.5, 0); arm.rotateZ(lp.side * -Math.PI / 2); parts.push(arm);
+    const head = lampHeadGeo.clone(); head.translate(lp.side * 1.5, 5.8, 0); parts.push(head);
+    const bulb = lampBulbGeo.clone(); bulb.translate(lp.side * 1.5, 5.65, 0); parts.push(bulb);
+    const merged = BufferGeometryUtils.mergeBufferGeometries(parts, true);
+    merged.translate(lp.x, 0, lp.z);
+    lampGeos.push(merged);
+  }
+  const allLampsGeo = BufferGeometryUtils.mergeBufferGeometries(lampGeos, true);
+  allLampsGeo.computeBoundingSphere();
+  allLampsGeo.computeBoundingBox();
+  // Split into groups by material (post/arm, head, bulb)
+  // For simplicity, use two materials: metal parts + bulb
+  // Actually, let's use a single mesh with multiple materials via groups
+  const lampMesh = new THREE.Mesh(allLampsGeo, [lampPostMat, lampPostMat, lampHeadMat, lampBulbMat]);
+  lampMesh.castShadow = true;
+  cityGroup.add(lampMesh);
+
+  // Buildings
+  const buildingsByVariant = new Map();
+
   function buildingIntersectsKeepOut(bx, bz, bw, bd) {
-    const bMinX = bx - bw / 2;
-    const bMaxX = bx + bw / 2;
-    const bMinZ = bz - bd / 2;
-    const bMaxZ = bz + bd / 2;
+    const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
+    const bMinZ = bz - bd / 2, bMaxZ = bz + bd / 2;
     return !(bMaxX <= KEEP_OUT_BOX.minX || bMinX >= KEEP_OUT_BOX.maxX ||
              bMaxZ <= KEEP_OUT_BOX.minZ || bMinZ >= KEEP_OUT_BOX.maxZ);
   }
@@ -511,296 +553,313 @@ function createCity() {
       const x2 = gridLines[i + 1] - ROAD_WIDTH / 2 - SIDEWALK_WIDTH;
       const z1 = gridLines[j] + ROAD_WIDTH / 2 + SIDEWALK_WIDTH;
       const z2 = gridLines[j + 1] - ROAD_WIDTH / 2 - SIDEWALK_WIDTH;
-
-      const blockWidth = x2 - x1;
-      const blockDepth = z2 - z1;
-
+      const blockWidth = x2 - x1; const blockDepth = z2 - z1;
       if (blockWidth < 10 || blockDepth < 10) continue;
 
       const numBuildings = randInt(1, 4);
       for (let b = 0; b < numBuildings; b++) {
         const bw = randFloat(12, Math.min(40, blockWidth * 0.8));
         const bd = randFloat(12, Math.min(40, blockDepth * 0.8));
-        const bh = randFloat(10, 90);
+        const bh = randFloat(12, 100);
         const bx = randFloat(x1 + bw/2, x2 - bw/2);
         const bz = randFloat(z1 + bd/2, z2 - bd/2);
-        
-        // Enforce keep-out zone: skip if building would intersect
-        if (buildingIntersectsKeepOut(bx, bz, bw, bd)) {
-          continue;
-        }
+        if (buildingIntersectsKeepOut(bx, bz, bw, bd)) continue;
 
         const variant = randInt(0, FACADE_TEXTURE_VARIANTS - 1);
-        const hasRoofDetail = rand() < 0.3;
+        const hasRoofDetail = rand() < 0.4;
         const roofDetailW = hasRoofDetail ? randFloat(2, bw * 0.6) : 0;
         const roofDetailD = hasRoofDetail ? randFloat(2, bd * 0.6) : 0;
-        const roofDetailH = hasRoofDetail ? randFloat(1, 4) : 0;
+        const roofDetailH = hasRoofDetail ? randFloat(1.5, 5) : 0;
         const roofDetailX = hasRoofDetail ? randFloat(-bw/3, bw/3) : 0;
         const roofDetailZ = hasRoofDetail ? randFloat(-bd/3, bd/3) : 0;
+        const roofDetailType = hasRoofDetail ? randInt(0, 3) : -1;
 
         if (!buildingsByVariant.has(variant)) {
-          buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [] });
+          buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [] });
         }
         const arr = buildingsByVariant.get(variant);
         arr.positions.push(bx, bh/2, bz);
         arr.scales.push(bw, bh, bd);
         arr.heights.push(bh);
         arr.roofDetails.push(hasRoofDetail ? 1 : 0, roofDetailW, roofDetailH, roofDetailD, roofDetailX, roofDetailZ);
+        arr.roofTypes.push(roofDetailType);
+        const tint = new THREE.Color().setHSL(randFloat(0, 1), randFloat(0.05, 0.15), randFloat(0.9, 1.1));
+        arr.tints.push(tint.r, tint.g, tint.b);
         buildingCount++;
       }
     }
   }
 
-  // Verification: assert no building AABB intersects keep-out zone (expanded room AABB)
-  // This runs after all buildings are placed
+  // Verification
   for (const [variant, data] of buildingsByVariant) {
     const count = data.positions.length / 3;
     for (let i = 0; i < count; i++) {
-      const x = data.positions[i * 3];
-      const z = data.positions[i * 3 + 2];
-      const sx = data.scales[i * 3];
-      const sz = data.scales[i * 3 + 2];
-      if (buildingIntersectsKeepOut(x, z, sx, sz)) {
-        console.error('ASSERTION FAILED: Building intersects keep-out zone!', { x, z, sx, sz });
-      }
+      const x = data.positions[i * 3], z = data.positions[i * 3 + 2];
+      const sx = data.scales[i * 3], sz = data.scales[i * 3 + 2];
+      if (buildingIntersectsKeepOut(x, z, sx, sz)) console.error('ASSERTION FAILED: Building intersects keep-out zone!', { x, z, sx, sz });
     }
   }
 
-  // Create InstancedMesh for each building variant
   const buildingInstancedMeshes = [];
   const dummy = new THREE.Object3D();
 
+  const acGeo = new THREE.BoxGeometry(1, 1, 1);
+  const waterTowerGeo = new THREE.CylinderGeometry(1.5, 1.5, 4, 12);
+  const antennaGeo = new THREE.CylinderGeometry(0.1, 0.05, 8, 6);
+  const parapetGeo = new THREE.BoxGeometry(1, 1, 1);
+  const roofDetailMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.8 });
+
   for (const [variant, data] of buildingsByVariant) {
-    const count = data.positions.length / 3;
-    if (count === 0) continue;
+    const count = data.positions.length / 3; if (count === 0) continue;
+    const tintArray = new Float32Array(data.tints);
 
-    // Main building geometry (unit cube, scaled per instance)
     const buildingGeo = new THREE.BoxGeometry(1, 1, 1);
-    const facadeTex = facadeTextures[variant].clone();
-    facadeTex.needsUpdate = true;
-    const buildingMat = new THREE.MeshStandardMaterial({
-      map: facadeTex,
-      roughness: 0.6,
-      metalness: 0.1,
-      color: 0xffffff
-    });
-
+    const facadeTex = facadeTextures[variant].clone(); facadeTex.needsUpdate = true;
+    const buildingMat = new THREE.MeshStandardMaterial({ map: facadeTex, roughness: 0.6, metalness: 0.1, color: 0xffffff });
     const buildingMesh = new THREE.InstancedMesh(buildingGeo, buildingMat, count);
     buildingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    buildingMesh.castShadow = true;
-    buildingMesh.receiveShadow = true;
-    buildingMesh.count = count;
+    buildingMesh.instanceColor = new THREE.InstancedBufferAttribute(tintArray, 3);
+    buildingMesh.castShadow = true; buildingMesh.receiveShadow = true; buildingMesh.count = count;
     cityGroup.add(buildingMesh);
 
-    // Roof geometry (separate InstancedMesh for different material)
-    const roofGeo = new THREE.BoxGeometry(1.05, 0.5, 1.05); // slightly larger
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.9 });
+    const roofGeo = new THREE.BoxGeometry(1.05, 0.5, 1.05);
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
     const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, count);
-    roofMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    roofMesh.castShadow = true;
+    roofMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); roofMesh.castShadow = true;
     cityGroup.add(roofMesh);
 
-    // Roof details (only for those that have them)
-    const detailCount = data.roofDetails.filter((_, i) => i % 6 === 0 && data.roofDetails[i] === 1).length;
-    let detailMesh = null;
-    if (detailCount > 0) {
-      const detailGeo = new THREE.BoxGeometry(1, 1, 1);
-      const detailMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.8 });
-      detailMesh = new THREE.InstancedMesh(detailGeo, detailMat, detailCount);
-      detailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      detailMesh.castShadow = true;
-      cityGroup.add(detailMesh);
+    const detailCounts = [0, 0, 0, 0];
+    for (let i = 0; i < count; i++) if (data.roofDetails[i * 6] === 1) detailCounts[data.roofTypes[i]]++;
+
+    const detailMeshes = [];
+    const detailGeos = [acGeo, waterTowerGeo, antennaGeo, parapetGeo];
+    const detailScales = [
+      { w: 2, h: 1, d: 2 }, { w: 3, h: 4, d: 3 }, { w: 0.2, h: 8, d: 0.2 }, { w: 1, h: 1.5, d: 1 }
+    ];
+
+    for (let t = 0; t < 4; t++) {
+      if (detailCounts[t] > 0) {
+        const dm = new THREE.InstancedMesh(detailGeos[t], roofDetailMat, detailCounts[t]);
+        dm.instanceMatrix.setUsage(THREE.DynamicDrawUsage); dm.castShadow = true; cityGroup.add(dm);
+        detailMeshes.push({ mesh: dm, type: t, count: detailCounts[t], idx: 0 });
+      } else detailMeshes.push({ mesh: null, type: t, count: 0, idx: 0 });
     }
 
-    // Set matrices
-    let detailIdx = 0;
     for (let i = 0; i < count; i++) {
-      const x = data.positions[i * 3];
-      const y = data.positions[i * 3 + 1];
-      const z = data.positions[i * 3 + 2];
-      const sx = data.scales[i * 3];
-      const sy = data.scales[i * 3 + 1];
-      const sz = data.scales[i * 3 + 2];
+      const x = data.positions[i * 3], y = data.positions[i * 3 + 1], z = data.positions[i * 3 + 2];
+      const sx = data.scales[i * 3], sy = data.scales[i * 3 + 1], sz = data.scales[i * 3 + 2];
       const h = data.heights[i];
 
-      // Building
-      dummy.position.set(x, y, z);
-      dummy.scale.set(sx, sy, sz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
+      dummy.position.set(x, y, z); dummy.scale.set(sx, sy, sz); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
       buildingMesh.setMatrixAt(i, dummy.matrix);
 
-      // Roof
-      dummy.position.set(x, h + 0.25, z);
-      dummy.scale.set(sx * 1.05, 0.5, sz * 1.05);
-      dummy.updateMatrix();
+      dummy.position.set(x, h + 0.25, z); dummy.scale.set(sx * 1.05, 0.5, sz * 1.05); dummy.updateMatrix();
       roofMesh.setMatrixAt(i, dummy.matrix);
 
-      // Roof detail
       const rd = data.roofDetails.slice(i * 6, i * 6 + 6);
       if (rd[0] === 1) {
-        dummy.position.set(x + rd[4], h + 2.5 + rd[2]/2, z + rd[5]);
-        dummy.scale.set(rd[1], rd[2], rd[3]);
-        dummy.updateMatrix();
-        detailMesh.setMatrixAt(detailIdx, dummy.matrix);
-        detailIdx++;
+        const dtype = data.roofTypes[i]; const dm = detailMeshes[dtype].mesh;
+        if (dm) {
+          const ds = detailScales[dtype];
+          dummy.position.set(x + rd[4], h + 2.5 + ds.h/2, z + rd[5]);
+          if (dtype === 3) dummy.scale.set(sx * 0.8, ds.h, sz * 0.8);
+          else dummy.scale.set(ds.w, ds.h, ds.d);
+          dummy.updateMatrix(); dm.setMatrixAt(detailMeshes[dtype].idx, dummy.matrix);
+          detailMeshes[dtype].idx++;
+        }
       }
     }
-
-    buildingMesh.instanceMatrix.needsUpdate = true;
-    roofMesh.instanceMatrix.needsUpdate = true;
-    if (detailMesh) detailMesh.instanceMatrix.needsUpdate = true;
-
-    buildingInstancedMeshes.push({ buildingMesh, roofMesh, detailMesh });
+    buildingMesh.instanceMatrix.needsUpdate = true; roofMesh.instanceMatrix.needsUpdate = true;
+    for (const dm of detailMeshes) if (dm.mesh) dm.mesh.instanceMatrix.needsUpdate = true;
+    buildingInstancedMeshes.push({ buildingMesh, roofMesh, detailMeshes });
   }
 
-  cityGroup.userData = { roads, sidewalks, laneMarkings, gridLines, buildingInstancedMeshes };
+  cityGroup.userData = { roads, sidewalks, laneMarkings, crosswalks, gridLines, buildingInstancedMeshes, lampPositions };
 
   return cityGroup;
 }
 
 // ============================================================================
-// Traffic - Cars (InstancedMesh)
+// Traffic - Cars (InstancedMesh with 5 shape types, merged geometry per type)
 // ============================================================================
 function createCars(cityData) {
   const { roads } = cityData.userData;
   const numCars = randInt(25, 40);
   carCount = numCars;
 
-  // Car geometry parts (simplified to reduce parts)
-  // We'll use 3 InstancedMeshes: body, cabin, wheels (all 4 wheels as one)
-  // Lights as separate small meshes or merged
+  // 5 car shape types
+  const carShapes = [
+    { name: 'sedan', length: [4.2, 4.8], width: [1.7, 1.9], height: [1.3, 1.5], cabinRatio: 0.55, cabinHeightRatio: 0.6 },
+    { name: 'suv', length: [4.5, 5.0], width: [1.8, 2.0], height: [1.5, 1.8], cabinRatio: 0.6, cabinHeightRatio: 0.7 },
+    { name: 'hatchback', length: [3.8, 4.3], width: [1.6, 1.8], height: [1.35, 1.5], cabinRatio: 0.5, cabinHeightRatio: 0.65 },
+    { name: 'coupe', length: [4.0, 4.6], width: [1.7, 1.9], height: [1.2, 1.4], cabinRatio: 0.45, cabinHeightRatio: 0.55 },
+    { name: 'van', length: [4.8, 5.5], width: [1.9, 2.1], height: [1.8, 2.1], cabinRatio: 0.7, cabinHeightRatio: 0.75 }
+  ];
 
-  const bodyGeo = new THREE.BoxGeometry(1, 1, 1);
-  const cabinGeo = new THREE.BoxGeometry(1, 1, 1);
-  const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 12); // 4 wheels merged
-
-  // Materials
-  const bodyMats = [];
-  const cabinMat = new THREE.MeshStandardMaterial({ color: 0x1a1a2e, roughness: 0.2, metalness: 0.5 });
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
-
-  // Pre-generate car data
-  const carData = [];
+  // Group cars by shape type for instancing
+  const carsByShape = new Map();
   for (let i = 0; i < numCars; i++) {
-    const length = randFloat(3.5, 5);
-    const width = randFloat(1.6, 2);
-    const height = randFloat(1.2, 1.6);
-    const cabinHeight = height * 0.6;
+    const shape = randChoice(carShapes);
+    const length = randFloat(...shape.length);
+    const width = randFloat(...shape.width);
+    const height = randFloat(...shape.height);
+    const cabinLength = length * shape.cabinRatio;
+    const cabinHeight = height * shape.cabinHeightRatio;
     const bodyHeight = height - cabinHeight;
     const cabinWidth = width * 0.85;
-    const cabinLength = length * 0.6;
 
-    const bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.4, 0.8), randFloat(0.25, 0.45));
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: bodyColor,
-      roughness: 0.4,
-      metalness: 0.6
-    });
-    bodyMats.push(bodyMat);
+    const colorType = randInt(0, 3);
+    let bodyColor;
+    if (colorType === 0) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.4, 0.8), randFloat(0.25, 0.45));
+    else if (colorType === 1) bodyColor = new THREE.Color().setHSL(randFloat(20, 50), randFloat(0.3, 0.6), randFloat(0.3, 0.5));
+    else if (colorType === 2) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.1, 0.3), randFloat(0.15, 0.35));
+    else bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.6, 0.9), randFloat(0.35, 0.55));
 
     const road = randChoice(roads);
     let x, z, rotation, dir, roadType, roadCoord, laneOffset;
-
     if (road.type === 'h') {
       dir = randChoice([1, -1]);
-      x = dir === 1 ? -CITY_EXTENT/2 - 10 : CITY_EXTENT/2 + 10;
-      z = road.y + randFloat(-ROAD_WIDTH/2 + 1.5, ROAD_WIDTH/2 - 1.5);
-      rotation = dir === 1 ? 0 : Math.PI;
-      roadType = 'h';
-      roadCoord = road.y;
+      x = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
+      z = road.y + randFloat(-ROAD_WIDTH/2 + 1.8, ROAD_WIDTH/2 - 1.8);
+      rotation = dir === 1 ? 0 : Math.PI; roadType = 'h'; roadCoord = road.y;
     } else {
       dir = randChoice([1, -1]);
-      z = dir === 1 ? -CITY_EXTENT/2 - 10 : CITY_EXTENT/2 + 10;
-      x = road.x + randFloat(-ROAD_WIDTH/2 + 1.5, ROAD_WIDTH/2 - 1.5);
-      rotation = dir === 1 ? -Math.PI/2 : Math.PI/2;
-      roadType = 'v';
-      roadCoord = road.x;
+      z = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
+      x = road.x + randFloat(-ROAD_WIDTH/2 + 1.8, ROAD_WIDTH/2 - 1.8);
+      rotation = dir === 1 ? -Math.PI/2 : Math.PI/2; roadType = 'v'; roadCoord = road.x;
     }
-    laneOffset = randFloat(-1.5, 1.5);
-    const speed = randFloat(3, 12);
+    laneOffset = randFloat(-1.2, 1.2);
+    const speed = randFloat(4, 14);
 
-    carData.push({
-      length, width, height, bodyHeight, cabinHeight, cabinWidth, cabinLength,
-      x, z, rotation, dir, roadType, roadCoord, laneOffset, speed,
-      bodyMatIndex: i
-    });
+    if (!carsByShape.has(shape.name)) carsByShape.set(shape.name, []);
+    carsByShape.get(shape.name).push({ length, width, height, bodyHeight, cabinHeight, cabinWidth, cabinLength, x, z, rotation, dir, roadType, roadCoord, laneOffset, speed, bodyColor, shape: shape.name });
   }
-
-  // Create InstancedMeshes - one per unique body material (or group by material)
-  // For simplicity, use one InstancedMesh for bodies with per-instance color via instanceColor
-  // But three.js InstancedMesh with instanceColor requires attribute. Let's use separate meshes per material group.
-  // Actually, let's just use a single InstancedMesh for bodies and use a single material with vertex colors
-  // Or better: group cars by similar colors (quantize to ~8 colors) and use 8 InstancedMeshes.
-
-  // Simpler approach: use regular meshes but merged per car (each car = 1 mesh for body+cabin, 1 for wheels, 1 for lights)
-  // That's 3 meshes per car * 40 = 120 draw calls vs 8*40=320. Good improvement.
 
   const carGroup = new THREE.Group();
   const dummy = new THREE.Object3D();
+  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
+  const windowMat = new THREE.MeshPhysicalMaterial({ color: 0x223344, metalness: 0.1, roughness: 0.1, transmission: 0.3, thickness: 0.01, transparent: true, opacity: 0.6 });
 
-  for (const cd of carData) {
-    const car = new THREE.Group();
+  for (const [shapeName, cars] of carsByShape) {
+    const count = cars.length;
+    if (count === 0) continue;
 
-    // Body + cabin as merged geometry
-    const mergedGeo = new THREE.BufferGeometry();
-    const bodyGeo2 = new THREE.BoxGeometry(cd.width, cd.bodyHeight, cd.length);
-    const cabinGeo2 = new THREE.BoxGeometry(cd.cabinWidth, cd.cabinHeight, cd.cabinLength);
-    cabinGeo2.translate(0, cd.bodyHeight + cd.cabinHeight/2, -cd.length * 0.05);
-    const merged = BufferGeometryUtils.mergeBufferGeometries([bodyGeo2, cabinGeo2], false);
-    const bodyMesh = new THREE.Mesh(merged, cd.bodyMats ? cd.bodyMats : bodyMats[cd.bodyMatIndex]);
-    bodyMesh.castShadow = true;
-    bodyMesh.receiveShadow = true;
-    car.add(bodyMesh);
+    // Use first car's dimensions as base for geometry (approximate)
+    // Actually we need per-instance scaling, so use unit cube and scale via matrix
+    // But different shapes have different proportions... Use 5 separate InstancedMeshes per shape
+    // Each with merged body+windows geometry, scaled per instance
 
-    // Wheels (4 cylinders merged)
-    const wheelRadius = 0.35;
-    const wheelWidth = 0.2;
-    const wheelGeo2 = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 12);
-    const wheelPositions = [
-      [-cd.width/2 - 0.05, wheelRadius, cd.length/2 - 0.5],
-      [cd.width/2 + 0.05, wheelRadius, cd.length/2 - 0.5],
-      [-cd.width/2 - 0.05, wheelRadius, -cd.length/2 + 0.5],
-      [cd.width/2 + 0.05, wheelRadius, -cd.length/2 + 0.5],
-    ];
-    const wheelGeos = wheelPositions.map(([wx, wy, wz]) => {
-      const g = wheelGeo2.clone();
-      g.translate(wx, wy, wz);
-      g.rotateZ(Math.PI/2);
-      return g;
-    });
+    // Build a representative geometry for this shape type (using average dims)
+    const avgL = cars.reduce((s, c) => s + c.length, 0) / count;
+    const avgW = cars.reduce((s, c) => s + c.width, 0) / count;
+    const avgH = cars.reduce((s, c) => s + c.height, 0) / count;
+    const avgBodyH = cars.reduce((s, c) => s + c.bodyHeight, 0) / count;
+    const avgCabinH = cars.reduce((s, c) => s + c.cabinHeight, 0) / count;
+    const avgCabinW = cars.reduce((s, c) => s + c.cabinWidth, 0) / count;
+    const avgCabinL = cars.reduce((s, c) => s + c.cabinLength, 0) / count;
+
+    const bodyGeo = new THREE.BoxGeometry(avgW, avgBodyH, avgL); bodyGeo.translate(0, avgBodyH/2, 0);
+    let cabinGeo;
+    if (shapeName === 'suv' || shapeName === 'van') {
+      cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
+    } else if (shapeName === 'coupe') {
+      cabinGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.9, avgCabinL * 0.9); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.1);
+    } else {
+      cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
+    }
+    const windowGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.75, avgCabinL * 0.9); windowGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
+    const wheelRadius = 0.32 + (shapeName === 'suv' || shapeName === 'van' ? 0.05 : 0);
+    const wheelWidth = 0.22;
+    const wheelGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 12);
+    const wheelPositions = [[-avgW/2 - 0.05, wheelRadius, avgL/2 - 0.6], [avgW/2 + 0.05, wheelRadius, avgL/2 - 0.6], [-avgW/2 - 0.05, wheelRadius, -avgL/2 + 0.6], [avgW/2 + 0.05, wheelRadius, -avgL/2 + 0.6]];
+    const wheelGeos = wheelPositions.map(([wx, wy, wz]) => { const g = wheelGeo.clone(); g.translate(wx, wy, wz); g.rotateZ(Math.PI/2); return g; });
     const wheelsMerged = BufferGeometryUtils.mergeBufferGeometries(wheelGeos, false);
-    const wheelsMesh = new THREE.Mesh(wheelsMerged, wheelMat);
-    wheelsMesh.castShadow = true;
-    car.add(wheelsMesh);
 
-    // Lights (headlights + taillights merged)
     const lightGeo = new THREE.BoxGeometry(1, 1, 1);
-    const hlGeo = lightGeo.clone(); hlGeo.scale(0.2, 0.1, 0.1); hlGeo.translate(-cd.width/2 - 0.01, cd.height * 0.4, cd.length/2);
-    const hlGeo2 = lightGeo.clone(); hlGeo2.scale(0.2, 0.1, 0.1); hlGeo2.translate(cd.width/2 + 0.01, cd.height * 0.4, cd.length/2);
-    const tlGeo = lightGeo.clone(); tlGeo.scale(0.25, 0.15, 0.05); tlGeo.translate(-cd.width/2 - 0.01, cd.height * 0.4, -cd.length/2);
-    const tlGeo2 = lightGeo.clone(); tlGeo2.scale(0.25, 0.15, 0.05); tlGeo2.translate(cd.width/2 + 0.01, cd.height * 0.4, -cd.length/2);
+    const hlGeo = lightGeo.clone(); hlGeo.scale(0.22, 0.12, 0.1); hlGeo.translate(-avgW/2 - 0.01, avgH * 0.4, avgL/2);
+    const hlGeo2 = lightGeo.clone(); hlGeo2.scale(0.22, 0.12, 0.1); hlGeo2.translate(avgW/2 + 0.01, avgH * 0.4, avgL/2);
+    const tlGeo = lightGeo.clone(); tlGeo.scale(0.3, 0.18, 0.05); tlGeo.translate(-avgW/2 - 0.01, avgH * 0.4, -avgL/2);
+    const tlGeo2 = lightGeo.clone(); tlGeo2.scale(0.3, 0.18, 0.05); tlGeo2.translate(avgW/2 + 0.01, avgH * 0.4, -avgL/2);
     const headlightsMerged = BufferGeometryUtils.mergeBufferGeometries([hlGeo, hlGeo2], false);
     const taillightsMerged = BufferGeometryUtils.mergeBufferGeometries([tlGeo, tlGeo2], false);
-    const headlightsMesh = new THREE.Mesh(headlightsMerged, headlightMat);
-    const taillightsMesh = new THREE.Mesh(taillightsMerged, taillightMat);
-    car.add(headlightsMesh);
-    car.add(taillightsMesh);
 
-    car.position.set(cd.x, 0.4, cd.z);
-    car.rotation.y = cd.rotation;
-    car.userData = cd;
-    carGroup.add(car);
-    carMeshes.push(car);
+    // Materials - use single body material with vertex colors? No, use per-instance color via instanceColor
+    const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.7, clearcoat: 0.5, clearcoatRoughness: 0.1 });
+    const bodyGeoMerged = BufferGeometryUtils.mergeBufferGeometries([bodyGeo, cabinGeo], false);
+    bodyGeoMerged.computeBoundingSphere();
+    bodyGeoMerged.computeBoundingBox();
+    const bodyMesh = new THREE.InstancedMesh(bodyGeoMerged, bodyMat, count);
+    bodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+    carGroup.add(bodyMesh);
+
+    windowGeo.computeBoundingSphere();
+    windowGeo.computeBoundingBox();
+    const windowMesh = new THREE.InstancedMesh(windowGeo, windowMat, count);
+    windowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); windowMesh.castShadow = true;
+    carGroup.add(windowMesh);
+
+    wheelsMerged.computeBoundingSphere();
+    wheelsMerged.computeBoundingBox();
+    const wheelsMesh = new THREE.InstancedMesh(wheelsMerged, wheelMat, count);
+    wheelsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); wheelsMesh.castShadow = true;
+    carGroup.add(wheelsMesh);
+
+    headlightsMerged.computeBoundingSphere();
+    headlightsMerged.computeBoundingBox();
+    const headlightsMesh = new THREE.InstancedMesh(headlightsMerged, headlightMat, count);
+    headlightsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    carGroup.add(headlightsMesh);
+
+    taillightsMerged.computeBoundingSphere();
+    taillightsMerged.computeBoundingBox();
+    const taillightsMesh = new THREE.InstancedMesh(taillightsMerged, taillightMat, count);
+    taillightsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    carGroup.add(taillightsMesh);
+
+    // Instance colors
+    const colorArray = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const c = cars[i].bodyColor;
+      colorArray[i * 3] = c.r; colorArray[i * 3 + 1] = c.g; colorArray[i * 3 + 2] = c.b;
+    }
+    bodyMesh.instanceColor = new THREE.InstancedBufferAttribute(colorArray, 3);
+
+    // Set matrices
+    for (let i = 0; i < count; i++) {
+      const c = cars[i];
+      // Scale from average to actual
+      const sx = c.width / avgW;
+      const sy = c.height / avgH;
+      const sz = c.length / avgL;
+
+      dummy.position.set(c.x, 0.4, c.z);
+      dummy.rotation.set(0, c.rotation, 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+
+      bodyMesh.setMatrixAt(i, dummy.matrix);
+      windowMesh.setMatrixAt(i, dummy.matrix);
+      wheelsMesh.setMatrixAt(i, dummy.matrix);
+      headlightsMesh.setMatrixAt(i, dummy.matrix);
+      taillightsMesh.setMatrixAt(i, dummy.matrix);
+
+      carAnimData.push({ mesh: bodyMesh, index: i, ...c, scaleX: sx, scaleY: sy, scaleZ: sz });
+    }
+
+    bodyMesh.instanceMatrix.needsUpdate = true;
+    windowMesh.instanceMatrix.needsUpdate = true;
+    wheelsMesh.instanceMatrix.needsUpdate = true;
+    headlightsMesh.instanceMatrix.needsUpdate = true;
+    taillightsMesh.instanceMatrix.needsUpdate = true;
   }
 
   return carGroup;
 }
 
 // ============================================================================
-// Pedestrians (merged per person)
+// Pedestrians (InstancedMesh - 2 types: adult/child)
 // ============================================================================
 function createPedestrians(cityData) {
   const { sidewalks } = cityData.userData;
@@ -810,129 +869,273 @@ function createPedestrians(cityData) {
   const pedGroup = new THREE.Group();
   const dummy = new THREE.Object3D();
 
+  // Two pedestrian archetypes for instancing
+  const pedTypes = [
+    { name: 'adult', height: 1.75, bodyRatio: 0.65, speed: [0.9, 1.5], scale: 1.0 },
+    { name: 'child', height: 1.25, bodyRatio: 0.55, speed: [0.6, 1.1], scale: 0.7 }
+  ];
+
+  // Group by type
+  const pedsByType = new Map();
   for (let i = 0; i < numPeds; i++) {
-    const height = randFloat(1.5, 1.9);
-    const bodyHeight = height * 0.65;
-    const bodyWidth = randFloat(0.35, 0.5);
-    const bodyDepth = randFloat(0.2, 0.35);
-    const headRadius = 0.12;
+    const type = randChoice(pedTypes);
+    const height = type.height * randFloat(0.9, 1.1);
+    const bodyHeight = height * type.bodyRatio;
+    const legLength = height * (1 - type.bodyRatio);
+    const bodyWidth = 0.4 * (height / 1.75);
+    const bodyDepth = 0.25 * (height / 1.75);
+    const headRadius = 0.11 * (height / 1.75);
 
-    const clothingColor = new THREE.Color().setHSL(rand(), randFloat(0.3, 0.7), randFloat(0.2, 0.5));
-    const skinColor = new THREE.Color().setHSL(randFloat(0.02, 0.1), randFloat(0.3, 0.6), randFloat(0.4, 0.7));
+    const clothingColor = new THREE.Color().setHSL(rand(), randFloat(0.2, 0.7), randFloat(0.15, 0.55));
+    const skinColor = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.3, 0.7), randFloat(0.35, 0.75));
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: clothingColor, roughness: 0.8 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.9 });
-
-    const ped = new THREE.Group();
-
-    // Body + legs + arms merged (clothing)
-    const bodyGeo = new THREE.BoxGeometry(bodyWidth, bodyHeight, bodyDepth);
-    const legGeo = new THREE.BoxGeometry(0.1, bodyHeight * 0.5, 0.1);
-    const armGeo = new THREE.BoxGeometry(0.08, bodyHeight * 0.45, 0.08);
-
-    const clothingGeos = [
-      bodyGeo.clone().translate(0, bodyHeight/2, 0),
-      legGeo.clone().translate(-bodyWidth * 0.3, bodyHeight * 0.25, 0),
-      legGeo.clone().translate(bodyWidth * 0.3, bodyHeight * 0.25, 0),
-      armGeo.clone().translate(-bodyWidth * 0.6, bodyHeight * 0.7, 0),
-      armGeo.clone().translate(bodyWidth * 0.6, bodyHeight * 0.7, 0),
-    ];
-    const clothingMerged = BufferGeometryUtils.mergeBufferGeometries(clothingGeos, false);
-    const clothingMesh = new THREE.Mesh(clothingMerged, bodyMat);
-    clothingMesh.castShadow = true;
-    ped.add(clothingMesh);
-
-    // Head + arms (skin) merged
-    const headGeo = new THREE.SphereGeometry(headRadius, 12, 12);
-    const armGeo2 = new THREE.BoxGeometry(0.08, bodyHeight * 0.45, 0.08);
-    const skinGeos = [
-      headGeo.clone().translate(0, bodyHeight + headRadius * 0.8, 0),
-      armGeo2.clone().translate(-bodyWidth * 0.6, bodyHeight * 0.7, 0),
-      armGeo2.clone().translate(bodyWidth * 0.6, bodyHeight * 0.7, 0),
-    ];
-    const skinMerged = BufferGeometryUtils.mergeBufferGeometries(skinGeos, false);
-    const skinMesh = new THREE.Mesh(skinMerged, skinMat);
-    skinMesh.castShadow = true;
-    ped.add(skinMesh);
-
-    // Store references for animation
-    ped.userData = {
-      speed: randFloat(0.8, 1.6),
-      phase: rand() * Math.PI * 2,
-      bodyHeight,
-      clothingMesh,
-      skinMesh,
-      legIndices: [1, 2], // indices in clothingMerged for legs (but we can't easily animate merged geometry)
-      // For animation, we'll use a simpler approach: just bob the whole mesh
-      walkDir: new THREE.Vector2(randFloat(-1, 1), randFloat(-1, 1)).normalize()
-    };
-
-    // Place on sidewalk
     const sw = randChoice(sidewalks);
-    let x, z;
-    if (sw.type === 'h') {
-      x = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2);
-      z = sw.y;
-      ped.userData.walkDir.set(randChoice([-1, 1]), 0);
-    } else {
-      x = sw.x;
-      z = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2);
-      ped.userData.walkDir.set(0, randChoice([-1, 1]));
+    let x, z, walkDirX, walkDirZ;
+    if (sw.type === 'h') { x = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); z = sw.y; walkDirX = randChoice([-1, 1]); walkDirZ = 0; }
+    else { x = sw.x; z = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); walkDirX = 0; walkDirZ = randChoice([-1, 1]); }
+
+    if (!pedsByType.has(type.name)) pedsByType.set(type.name, []);
+    pedsByType.get(type.name).push({
+      height, bodyHeight, bodyWidth, bodyDepth, headRadius, legLength,
+      clothingColor, skinColor, x, z, walkDirX, walkDirZ,
+      speed: randFloat(...type.speed), phase: rand() * Math.PI * 2, legPhaseOffset: rand() * Math.PI * 2
+    });
+  }
+
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+
+  for (const [typeName, peds] of pedsByType) {
+    const count = peds.length; if (count === 0) continue;
+
+    // Representative geometry (average adult)
+    const avgH = peds.reduce((s, p) => s + p.height, 0) / count;
+    const avgBodyH = peds.reduce((s, p) => s + p.bodyHeight, 0) / count;
+    const avgLegL = peds.reduce((s, p) => s + p.legLength, 0) / count;
+    const avgBodyW = peds.reduce((s, p) => s + p.bodyWidth, 0) / count;
+    const avgBodyD = peds.reduce((s, p) => s + p.bodyDepth, 0) / count;
+    const avgHeadR = peds.reduce((s, p) => s + p.headRadius, 0) / count;
+
+    // Clothing: torso + hips + legs + arms
+    const torsoGeo = new THREE.BoxGeometry(avgBodyW, avgBodyH * 0.6, avgBodyD); torsoGeo.translate(0, avgLegL + avgBodyH * 0.3, 0);
+    const hipsGeo = new THREE.BoxGeometry(avgBodyW * 1.1, avgBodyH * 0.15, avgBodyD * 0.9); hipsGeo.translate(0, avgLegL + avgBodyH * 0.68, 0);
+    const legGeo = new THREE.BoxGeometry(avgBodyW * 0.35, avgLegL, avgBodyD * 0.35);
+    const legGeos = [[-avgBodyW * 0.25, avgLegL/2, 0], [avgBodyW * 0.25, avgLegL/2, 0]].map(([lx, ly, lz]) => { const g = legGeo.clone(); g.translate(lx, ly, lz); return g; });
+    const armGeo = new THREE.BoxGeometry(avgBodyW * 0.2, avgBodyH * 0.5, avgBodyD * 0.2);
+    const armGeos = [[-avgBodyW * 0.65, avgLegL + avgBodyH * 0.7, 0], [avgBodyW * 0.65, avgLegL + avgBodyH * 0.7, 0]].map(([ax, ay, az]) => { const g = armGeo.clone(); g.translate(ax, ay, az); return g; });
+    const clothingMerged = BufferGeometryUtils.mergeBufferGeometries([torsoGeo, hipsGeo, ...legGeos, ...armGeos], false);
+    clothingMerged.computeBoundingSphere();
+    clothingMerged.computeBoundingBox();
+
+    // Skin: head
+    const headGeo = new THREE.SphereGeometry(avgHeadR, 12, 12); headGeo.translate(0, avgLegL + avgBodyH + avgHeadR * 0.5, 0);
+    headGeo.computeBoundingSphere();
+    headGeo.computeBoundingBox();
+
+    // Hair
+    const hairGeo = new THREE.SphereGeometry(avgHeadR * 1.15, 10, 10); hairGeo.translate(0, avgLegL + avgBodyH + avgHeadR * 1.3, 0);
+    hairGeo.computeBoundingSphere();
+    hairGeo.computeBoundingBox();
+
+    // Shoes
+    const shoeGeo = new THREE.BoxGeometry(avgBodyW * 0.4, 0.05, avgBodyD * 0.5);
+    const shoeGeos = [[-avgBodyW * 0.25, 0.025, avgBodyD * 0.15], [avgBodyW * 0.25, 0.025, avgBodyD * 0.15]].map(([sx, sy, sz]) => { const g = shoeGeo.clone(); g.translate(sx, sy, sz); return g; });
+    const shoesMerged = BufferGeometryUtils.mergeBufferGeometries(shoeGeos, false);
+    shoesMerged.computeBoundingSphere();
+    shoesMerged.computeBoundingBox();
+
+    const clothingMesh = new THREE.InstancedMesh(clothingMerged, bodyMat, count);
+    clothingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); clothingMesh.castShadow = true; pedGroup.add(clothingMesh);
+    const skinMesh = new THREE.InstancedMesh(headGeo, skinMat, count);
+    skinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); skinMesh.castShadow = true; pedGroup.add(skinMesh);
+    const hairMesh = new THREE.InstancedMesh(hairGeo, hairMat, count);
+    hairMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); hairMesh.castShadow = true; pedGroup.add(hairMesh);
+    const shoesMesh = new THREE.InstancedMesh(shoesMerged, shoeMat, count);
+    shoesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shoesMesh.castShadow = true; pedGroup.add(shoesMesh);
+
+    // Instance colors
+    const clothingColorArray = new Float32Array(count * 3);
+    const skinColorArray = new Float32Array(count * 3);
+    const hairColorArray = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      const c = peds[i].clothingColor; const s = peds[i].skinColor;
+      const h = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.2, 0.6), randFloat(0.1, 0.3));
+      clothingColorArray[i*3]=c.r; clothingColorArray[i*3+1]=c.g; clothingColorArray[i*3+2]=c.b;
+      skinColorArray[i*3]=s.r; skinColorArray[i*3+1]=s.g; skinColorArray[i*3+2]=s.b;
+      hairColorArray[i*3]=h.r; hairColorArray[i*3+1]=h.g; hairColorArray[i*3+2]=h.b;
+    }
+    clothingMesh.instanceColor = new THREE.InstancedBufferAttribute(clothingColorArray, 3);
+    skinMesh.instanceColor = new THREE.InstancedBufferAttribute(skinColorArray, 3);
+    hairMesh.instanceColor = new THREE.InstancedBufferAttribute(hairColorArray, 3);
+
+    // Set initial matrices
+    for (let i = 0; i < count; i++) {
+      const p = peds[i];
+      const sx = p.bodyWidth / avgBodyW;
+      const sy = p.height / avgH;
+      const sz = p.bodyDepth / avgBodyD;
+
+      dummy.position.set(p.x, 0, p.z);
+      dummy.rotation.set(0, Math.atan2(p.walkDirX, p.walkDirZ), 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+
+      clothingMesh.setMatrixAt(i, dummy.matrix);
+      skinMesh.setMatrixAt(i, dummy.matrix);
+      hairMesh.setMatrixAt(i, dummy.matrix);
+      shoesMesh.setMatrixAt(i, dummy.matrix);
+
+      pedAnimData.push({ clothingMesh, skinMesh, hairMesh, shoesMesh, index: i, ...p, scaleX: sx, scaleY: sy, scaleZ: sz });
     }
 
-    ped.position.set(x, 0, z);
-    ped.rotation.y = Math.atan2(ped.userData.walkDir.x, ped.userData.walkDir.z);
-    pedGroup.add(ped);
-    pedestrianMeshes.push(ped);
+    clothingMesh.instanceMatrix.needsUpdate = true;
+    skinMesh.instanceMatrix.needsUpdate = true;
+    hairMesh.instanceMatrix.needsUpdate = true;
+    shoesMesh.instanceMatrix.needsUpdate = true;
   }
 
   return pedGroup;
 }
 
 // ============================================================================
-// Animation update functions
+// Animation updates for instanced meshes
 // ============================================================================
 function updateCars(delta) {
-  const bounds = CITY_EXTENT / 2 + 20;
-  for (const car of carMeshes) {
-    const ud = car.userData;
-    const speed = ud.speed * delta;
-
-    if (ud.roadType === 'h') {
-      car.position.x += ud.dir * speed;
-      if (ud.dir === 1 && car.position.x > bounds) car.position.x = -bounds;
-      else if (ud.dir === -1 && car.position.x < -bounds) car.position.x = bounds;
-      car.position.z = ud.roadCoord + ud.laneOffset;
+  const bounds = CITY_EXTENT / 2 + 25;
+  const dummy = new THREE.Object3D();
+  for (const car of carAnimData) {
+    const speed = car.speed * delta;
+    if (car.roadType === 'h') {
+      car.x += car.dir * speed;
+      if (car.dir === 1 && car.x > bounds) car.x = -bounds;
+      else if (car.dir === -1 && car.x < -bounds) car.x = bounds;
+      car.z = car.roadCoord + car.laneOffset;
     } else {
-      car.position.z += ud.dir * speed;
-      if (ud.dir === 1 && car.position.z > bounds) car.position.z = -bounds;
-      else if (ud.dir === -1 && car.position.z < -bounds) car.position.z = bounds;
-      car.position.x = ud.roadCoord + ud.laneOffset;
+      car.z += car.dir * speed;
+      if (car.dir === 1 && car.z > bounds) car.z = -bounds;
+      else if (car.dir === -1 && car.z < -bounds) car.z = bounds;
+      car.x = car.roadCoord + car.laneOffset;
     }
+    dummy.position.set(car.x, 0.4, car.z);
+    dummy.rotation.set(0, car.rotation, 0);
+    dummy.scale.set(car.scaleX, car.scaleY, car.scaleZ);
+    dummy.updateMatrix();
+    car.mesh.setMatrixAt(car.index, dummy.matrix);
+    car.mesh.instanceMatrix.needsUpdate = true;
   }
 }
 
 function updatePedestrians(delta) {
-  const bounds = CITY_EXTENT / 2 + 10;
-  for (const ped of pedestrianMeshes) {
-    const ud = ped.userData;
-    const speed = ud.speed * delta;
+  const bounds = CITY_EXTENT / 2 + 15;
+  const dummy = new THREE.Object3D();
+  for (const ped of pedAnimData) {
+    const speed = ped.speed * delta;
+    ped.x += ped.walkDirX * speed;
+    ped.z += ped.walkDirZ * speed;
+    if (ped.x > bounds) ped.x = -bounds;
+    if (ped.x < -bounds) ped.x = bounds;
+    if (ped.z > bounds) ped.z = -bounds;
+    if (ped.z < -bounds) ped.z = bounds;
 
-    ped.position.x += ud.walkDir.x * speed;
-    ped.position.z += ud.walkDir.y * speed;
+    ped.phase += delta * 10;
+    const walkCycle = ped.phase;
+    const bob = Math.sin(walkCycle * 2) * 0.025;
 
-    if (ped.position.x > bounds) ped.position.x = -bounds;
-    if (ped.position.x < -bounds) ped.position.x = bounds;
-    if (ped.position.z > bounds) ped.position.z = -bounds;
-    if (ped.position.z < -bounds) ped.position.z = bounds;
+    dummy.position.set(ped.x, bob, ped.z);
+    dummy.rotation.set(Math.cos(walkCycle) * 0.01, Math.atan2(ped.walkDirX, ped.walkDirZ), Math.sin(walkCycle) * 0.015);
+    dummy.scale.set(ped.scaleX, ped.scaleY, ped.scaleZ);
+    dummy.updateMatrix();
 
-    // Simple bob animation on whole mesh
-    ud.phase += delta * 8;
-    const bob = Math.sin(ud.phase) * 0.05;
-    ped.position.y = Math.abs(bob) * 0.5;
-    // Slight rotation for gait feel
-    ped.rotation.x = Math.sin(ud.phase) * 0.02;
+    ped.clothingMesh.setMatrixAt(ped.index, dummy.matrix);
+    ped.skinMesh.setMatrixAt(ped.index, dummy.matrix);
+    ped.hairMesh.setMatrixAt(ped.index, dummy.matrix);
+    ped.shoesMesh.setMatrixAt(ped.index, dummy.matrix);
+
+    ped.clothingMesh.instanceMatrix.needsUpdate = true;
+    ped.skinMesh.instanceMatrix.needsUpdate = true;
+    ped.hairMesh.instanceMatrix.needsUpdate = true;
+    ped.shoesMesh.instanceMatrix.needsUpdate = true;
   }
+}
+
+// ============================================================================
+// Sky and clouds
+// ============================================================================
+function createSky() {
+  const skyGroup = new THREE.Group();
+  const skyGeo = new THREE.SphereGeometry(500, 32, 16);
+  const pos = skyGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i), pos.getY(i), -pos.getZ(i));
+  skyGeo.attributes.position.needsUpdate = true;
+
+  const skyCanvas = document.createElement('canvas'); skyCanvas.width = 1024; skyCanvas.height = 512;
+  const ctx = skyCanvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0.0, '#0d1b3a'); grad.addColorStop(0.35, '#1a2d5e');
+  grad.addColorStop(0.55, '#3d3a5c'); grad.addColorStop(0.65, '#8b4a3c');
+  grad.addColorStop(0.75, '#d4763a'); grad.addColorStop(0.85, '#f0a85a'); grad.addColorStop(1.0, '#ffd8a0');
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, 1024, 512);
+  ctx.globalAlpha = 0.15;
+  for (let i = 0; i < 20; i++) {
+    const y = randFloat(100, 300), h = randFloat(5, 20);
+    const cgrad = ctx.createLinearGradient(0, y, 0, y + h);
+    cgrad.addColorStop(0, 'rgba(255,255,255,0)'); cgrad.addColorStop(0.5, 'rgba(255,240,220,0.4)'); cgrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = cgrad; ctx.fillRect(0, y, 1024, h);
+  }
+  ctx.globalAlpha = 1;
+  const skyTex = new THREE.CanvasTexture(skyCanvas); skyTex.colorSpace = THREE.SRGBColorSpace; skyTex.wrapS = THREE.RepeatWrapping; skyTex.wrapT = THREE.ClampToEdgeWrapping;
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false });
+  const sky = new THREE.Mesh(skyGeo, skyMat); sky.rotation.y = Math.PI; skyGroup.add(sky);
+
+  // Cloud planes
+  const cloudGeo = new THREE.PlaneGeometry(80, 30);
+  const cloudCanvas = document.createElement('canvas'); cloudCanvas.width = 512; cloudCanvas.height = 128;
+  const cctx = cloudCanvas.getContext('2d');
+  const cgrad = cctx.createRadialGradient(256, 64, 0, 256, 64, 200);
+  cgrad.addColorStop(0, 'rgba(255,250,240,0.6)'); cgrad.addColorStop(0.5, 'rgba(255,245,230,0.3)'); cgrad.addColorStop(1, 'rgba(255,255,255,0)');
+  cctx.fillStyle = cgrad; cctx.fillRect(0, 0, 512, 128);
+  const cloudTex = new THREE.CanvasTexture(cloudCanvas); cloudTex.colorSpace = THREE.SRGBColorSpace;
+  const cloudMat = new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide });
+
+  for (let i = 0; i < 6; i++) {
+    const cloud = new THREE.Mesh(cloudGeo, cloudMat);
+    cloud.position.set(randFloat(-300, 300), randFloat(80, 150), randFloat(-300, 300));
+    cloud.rotation.x = -Math.PI / 2; cloud.rotation.y = rand() * Math.PI * 2;
+    cloud.userData = { driftSpeed: randFloat(0.2, 0.6) }; skyGroup.add(cloud);
+  }
+
+  // Sun disk
+  const sunGeo = new THREE.PlaneGeometry(60, 60);
+  const sunCanvas = document.createElement('canvas'); sunCanvas.width = 256; sunCanvas.height = 256;
+  const sctx = sunCanvas.getContext('2d');
+  const sgrad = sctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  sgrad.addColorStop(0, 'rgba(255,230,180,1)'); sgrad.addColorStop(0.3, 'rgba(255,180,80,0.8)'); sgrad.addColorStop(0.6, 'rgba(255,120,40,0.4)'); sgrad.addColorStop(1, 'rgba(255,100,30,0)');
+  sctx.fillStyle = sgrad; sctx.fillRect(0, 0, 256, 256);
+  const sunTex = new THREE.CanvasTexture(sunCanvas); sunTex.colorSpace = THREE.SRGBColorSpace;
+  const sunMat = new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const sun = new THREE.Mesh(sunGeo, sunMat); sun.position.set(-400, 30, 0); sun.lookAt(0, 10, 0); skyGroup.add(sun);
+
+  skyGroup.userData = { sun, clouds: skyGroup.children.filter(c => c.userData.driftSpeed) };
+  return skyGroup;
+}
+
+function updateSky(delta, skyGroup) {
+  if (!skyGroup) return;
+  for (const child of skyGroup.children) if (child.userData.driftSpeed) { child.position.x += child.userData.driftSpeed * delta; if (child.position.x > 500) child.position.x = -500; }
+}
+
+// ============================================================================
+// Mouse drag camera controls
+// ============================================================================
+function setupMouseControls() {
+  const canvas = document.getElementById('canvas');
+  canvas.addEventListener('pointerdown', (e) => { isDragging = true; dragStartX = e.clientX; dragStartY = e.clientY; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; });
+  canvas.addEventListener('pointermove', (e) => { if (!isDragging) return; const dx = e.clientX - dragStartX; const dy = e.clientY - dragStartY; targetYaw -= dx * DRAG_SENSITIVITY; targetPitch += dy * DRAG_SENSITIVITY; targetYaw = THREE.MathUtils.clamp(targetYaw, -YAW_CLAMP, YAW_CLAMP); targetPitch = THREE.MathUtils.clamp(targetPitch, PITCH_CLAMP_MIN, PITCH_CLAMP_MAX); dragStartX = e.clientX; dragStartY = e.clientY; });
+  canvas.addEventListener('pointerup', (e) => { isDragging = false; canvas.releasePointerCapture(e.pointerId); canvas.style.cursor = 'grab'; });
+  canvas.addEventListener('pointerleave', () => { isDragging = false; canvas.style.cursor = 'grab'; });
+  canvas.style.cursor = 'grab'; canvas.style.touchAction = 'none';
 }
 
 // ============================================================================
@@ -940,149 +1143,94 @@ function updatePedestrians(delta) {
 // ============================================================================
 function init() {
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x87ceeb);
-  scene.fog = new THREE.Fog(0x87ceeb, 50, 300);
+  scene.fog = new THREE.Fog(0x1a2d5e, 30, 350);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.2;
 
-  // Camera parameters for smooth motion
-  const CAMERA_DISTANCE_FROM_WINDOW = 1.3; // meters from window plane
-  const CAMERA_HEIGHT = 0.7; // slightly below sill height (0.8)
-  const CAMERA_FOV = 68;
+  const CAMERA_DISTANCE_FROM_WINDOW = 1.0; const CAMERA_HEIGHT = 1.6; const CAMERA_FOV = 70;
   const cameraBaseZ = WINDOW_PLANE_Z - CAMERA_DISTANCE_FROM_WINDOW;
-  
-  // Target point for camera to look at (center of window, slightly outward)
-  const lookTarget = new THREE.Vector3(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, WINDOW_PLANE_Z + 50);
-  
-  // Camera motion parameters
-  const PAN_AMPLITUDE = THREE.MathUtils.degToRad(3); // ±3 degrees
-  const TILT_AMPLITUDE = THREE.MathUtils.degToRad(2); // ±2 degrees
-  const PAN_PERIOD = 12.0; // seconds
-  const TILT_PERIOD = 9.0; // seconds
-  const DRIFT_AMPLITUDE = 0.08; // meters
-  const DRIFT_PERIOD_X = 15.0;
-  const DRIFT_PERIOD_Y = 11.0;
-  const DRIFT_PERIOD_Z = 13.0;
+  const lookTarget = new THREE.Vector3(0, WINDOW_BOTTOM - 0.5, WINDOW_PLANE_Z + 30);
+
+  const PAN_AMPLITUDE = THREE.MathUtils.degToRad(2.5); const TILT_AMPLITUDE = THREE.MathUtils.degToRad(1.5);
+  const PAN_PERIOD = 14.0; const TILT_PERIOD = 10.0;
+  const DRIFT_AMPLITUDE = 0.05; const DRIFT_PERIOD_X = 18.0; const DRIFT_PERIOD_Y = 14.0; const DRIFT_PERIOD_Z = 16.0;
 
   const aspect = window.innerWidth / window.innerHeight;
-  camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.1, 500);
-  camera.position.set(0, CAMERA_HEIGHT, cameraBaseZ);
-  camera.lookAt(lookTarget);
+  camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.05, 600);
+  camera.position.set(0, CAMERA_HEIGHT, cameraBaseZ); camera.lookAt(lookTarget);
 
-  const room = createRoom();
-  scene.add(room);
+  const initialDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  currentYaw = Math.atan2(initialDir.x, initialDir.z);
+  currentPitch = Math.asin(THREE.MathUtils.clamp(-initialDir.y, -1, 1));
+  targetYaw = currentYaw; targetPitch = currentPitch;
 
-  const city = createCity();
-  scene.add(city);
+  const room = createRoom(); scene.add(room);
+  const city = createCity(); scene.add(city);
+  const carGroup = createCars(city); scene.add(carGroup);
+  const pedGroup = createPedestrians(city); scene.add(pedGroup);
+  const sky = createSky(); scene.add(sky);
 
-  const carGroup = createCars(city);
-  scene.add(carGroup);
+  // Lighting - Dusk
+  const hemiLight = new THREE.HemisphereLight(0x3a4a6e, 0x4a3a2a, 0.5); scene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xffd8a0, 1.8);
+  sunLight.position.set(-100, 60, 50).normalize(); sunLight.castShadow = true;
+  sunLight.shadow.mapSize.width = 2048; sunLight.shadow.mapSize.height = 2048;
+  sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 450;
+  sunLight.shadow.camera.left = -220; sunLight.shadow.camera.right = 220; sunLight.shadow.camera.top = 220; sunLight.shadow.camera.bottom = -220;
+  sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
+  const ambient = new THREE.AmbientLight(0x5a5a7a, 0.25); scene.add(ambient);
 
-  const pedGroup = createPedestrians(city);
-  scene.add(pedGroup);
+  // Nearby street lamp point lights
+  const { lampPositions } = city.userData;
+  for (const lp of lampPositions) {
+    const dist = Math.hypot(lp.x, lp.z - cameraBaseZ);
+    if (dist < 60) {
+      const pl = new THREE.PointLight(0xfff0d0, 0.8, 25, 1.5);
+      pl.position.set(lp.x, 5.65, lp.z); scene.add(pl);
+    }
+  }
 
-  const hemiLight = new THREE.HemisphereLight(0xffffee, 0x444466, 0.8);
-  scene.add(hemiLight);
+  // Ground plane
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT), new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 1.0, map: roadTexture }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.01; ground.receiveShadow = true; scene.add(ground);
 
-  const sunLight = new THREE.DirectionalLight(0xffffee, 2.5);
-  sunLight.position.set(100, 150, 50);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.width = 2048;
-  sunLight.shadow.mapSize.height = 2048;
-  sunLight.shadow.camera.near = 1;
-  sunLight.shadow.camera.far = 400;
-  sunLight.shadow.camera.left = -200;
-  sunLight.shadow.camera.right = 200;
-  sunLight.shadow.camera.top = 200;
-  sunLight.shadow.camera.bottom = -200;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
-  scene.add(sunLight);
-
-  const ambient = new THREE.AmbientLight(0x6688aa, 0.3);
-  scene.add(ambient);
-
-  // Ground plane covering room footprint and extending outward (prevents void under room)
-  const groundGeo = new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT);
-  const groundMat = new THREE.MeshStandardMaterial({ color: 0x444444, roughness: 1.0 });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.01; // just below room floor
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  window.addEventListener('resize', onResize);
+  window.addEventListener('resize', onResize); setupMouseControls();
 
   let lastTime = performance.now();
   function animate(time) {
-    const delta = (time - lastTime) / 1000;
-    lastTime = time;
+    const delta = (time - lastTime) / 1000; lastTime = time;
+    updateCars(delta); updatePedestrians(delta); updateSky(delta, sky);
 
-    updateCars(delta);
-    updatePedestrians(delta);
+    const t = time * 0.001;
+    const idlePan = Math.sin(t * (2 * Math.PI / PAN_PERIOD)) * PAN_AMPLITUDE;
+    const idleTilt = Math.cos(t * (2 * Math.PI / TILT_PERIOD)) * TILT_AMPLITUDE;
+    const idleDriftX = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_X)) * DRIFT_AMPLITUDE;
+    const idleDriftY = Math.cos(t * (2 * Math.PI / DRIFT_PERIOD_Y)) * DRIFT_AMPLITUDE * 0.5;
+    const idleDriftZ = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_Z)) * DRIFT_AMPLITUDE * 0.3;
 
-    // Smooth camera motion: sinusoidal look-around + slight positional drift
-    const t = time * 0.001; // seconds
-    
-    // Pan (yaw) and tilt (pitch) oscillations
-    const panAngle = Math.sin(t * (2 * Math.PI / PAN_PERIOD)) * PAN_AMPLITUDE;
-    const tiltAngle = Math.cos(t * (2 * Math.PI / TILT_PERIOD)) * TILT_AMPLITUDE;
-    
-    // Positional drift
-    const driftX = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_X)) * DRIFT_AMPLITUDE;
-    const driftY = Math.cos(t * (2 * Math.PI / DRIFT_PERIOD_Y)) * DRIFT_AMPLITUDE * 0.5;
-    const driftZ = Math.sin(t * (2 * Math.PI / DRIFT_PERIOD_Z)) * DRIFT_AMPLITUDE * 0.3;
-    
-    // Update camera position with drift
-    camera.position.x = driftX;
-    camera.position.y = CAMERA_HEIGHT + driftY;
-    camera.position.z = cameraBaseZ + driftZ;
-    
-    // Compute look-at target with pan/tilt (window is at +Z)
-    const forward = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), panAngle);
-    forward.applyAxisAngle(new THREE.Vector3(1, 0, 0), -tiltAngle);
-    const target = new THREE.Vector3().copy(camera.position).add(forward.multiplyScalar(100));
-    target.y += tiltAngle * 50; // slight vertical offset for tilt feel
-    camera.lookAt(target);
+    if (!isDragging) { targetYaw += (idlePan - targetYaw) * 0.02; targetPitch += (idleTilt - targetPitch) * 0.02; }
+    currentYaw += (targetYaw - currentYaw) * LERP_FACTOR;
+    currentPitch += (targetPitch - currentPitch) * LERP_FACTOR;
+    currentYaw = THREE.MathUtils.clamp(currentYaw, -YAW_CLAMP, YAW_CLAMP);
+    currentPitch = THREE.MathUtils.clamp(currentPitch, PITCH_CLAMP_MIN, PITCH_CLAMP_MAX);
+
+    camera.position.x = idleDriftX; camera.position.y = CAMERA_HEIGHT + idleDriftY; camera.position.z = cameraBaseZ + idleDriftZ;
+    const forward = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentYaw).applyAxisAngle(new THREE.Vector3(1, 0, 0), -currentPitch);
+    const target = new THREE.Vector3().copy(camera.position).add(forward.multiplyScalar(100)); camera.lookAt(target);
 
     renderer.render(scene, camera);
-
-    if (window.__scene) {
-      window.__scene.drawCalls = renderer.info.render.calls;
-    }
-
+    if (window.__scene) window.__scene.drawCalls = renderer.info.render.calls;
     requestAnimationFrame(animate);
   }
-
   requestAnimationFrame(animate);
 
-  window.__scene = {
-    seed: SEED,
-    buildingCount,
-    carCount,
-    personCount,
-    drawCalls: 0,
-    clearanceM: KEEP_OUT_DISTANCE,
-    fov: CAMERA_FOV,
-    cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW
-  };
-  window.__stats = () => ({
-    seed: SEED,
-    buildingCount,
-    carCount,
-    personCount,
-    drawCalls: renderer.info.render.calls,
-    triangles: renderer.info.render.triangles,
-    points: renderer.info.render.points,
-    lines: renderer.info.render.lines
-  });
+  window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch } };
+  window.__stats = () => ({ seed: SEED, buildingCount, carCount, personCount, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines });
   window.__ready = true;
 
   document.getElementById('seed-value').textContent = SEED;
@@ -1090,17 +1238,9 @@ function init() {
   document.getElementById('car-count').textContent = carCount;
   document.getElementById('person-count').textContent = personCount;
 
-  console.log('Window City View initialized');
-  console.log('Seed:', SEED);
-  console.log('Buildings:', buildingCount, 'Cars:', carCount, 'People:', personCount);
+  console.log('Window City View initialized'); console.log('Seed:', SEED); console.log('Buildings:', buildingCount, 'Cars:', carCount, 'People:', personCount);
 }
 
-function onResize() {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
-  renderer.setSize(width, height);
-}
+function onResize() { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); }
 
 init();
