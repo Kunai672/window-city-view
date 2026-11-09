@@ -51,7 +51,7 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 - Dimensions: 8 × 6 × 3.5 m (W × D × H), wall thickness 0.3 m.
 - Window: 4 × 2.2 m, bottom at 1.2 m (upper-floor sill), centered.
 - Frame/sill: Brown wood material (0x3d2b1f), interior + exterior sills.
-- **Glass**: `MeshPhysicalMaterial` with `transmission: 0.98`, `thickness: 0.01`, `opacity: 0.03`, `color: 0xffffff` — essentially invisible clear glass.
+- **Glass**: `MeshPhysicalMaterial` with `transmission: 0`, `opacity: 0.03`, `color: 0xffffff` — essentially invisible clear glass. (`transmission > 0` forces three.js to re-render the whole opaque scene into a full-screen transmission target every frame; at opacity 0.03 the pane looks identical without it.)
 - **No muntin bars** — removed entirely for unobstructed view.
 - **Cozy details**: Potted plant on interior sill, sheer curtain hint on left.
 - Camera at (0, 1.6, windowPlaneZ - 1.0) — 1.0 m from window plane, eye level 1.6 m (above 1.2 m sill), looking slightly downward toward street.
@@ -75,7 +75,7 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 ### Street Lamps (merged + instanced)
 - Lamp parts (post, arm, head, bulb) merged per lamp, then all lamps merged into single geometry with 4 material groups.
 - Emissive bulbs (`MeshBasicMaterial` warm yellow).
-- Nearby lamps (<60 m): real `PointLight` (warm, 25 m range, quadratic decay) for light pools.
+- Only the **4 nearest lamps (<60 m from the camera)** get a real `PointLight` (warm, 35 m range, decay 1.8) for light pools — each point light is evaluated per-fragment on every lit material, so the count is hard-capped.
 
 ### Cars (InstancedMesh per shape: 5 types)
 - Shapes: sedan, SUV, hatchback, coupe, van — each with distinct proportions.
@@ -102,13 +102,13 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
   - Shadow camera: orthographic, ±220, near 1, far 450.
   - Bias: -0.0003, normalBias 0.02.
 - **AmbientLight**: 0x5a5a7a (cool fill), intensity 0.25.
-- **PointLights**: ~8–12 nearby street lamps (warm 0xfff0d0, 0.8 intensity, 25 m range, decay 1.5).
+- **PointLights**: 4 nearest street lamps only (warm 0xfff0d0, 1.2 intensity, 35 m range, decay 1.8). The aesthetics pass briefly created one per lamp within 70 m (~34 at seed 42), which was the single largest cause of the lag.
 - **Tone mapping**: ACESFilmic, exposure 1.2 (brighter for dusk).
 
 ## Renderer Settings
 - `antialias: true`
 - `setPixelRatio(Math.min(devicePixelRatio, 2))`
-- `shadowMap.enabled = true`, `shadowMap.type = THREE.PCFSoftShadowMap`
+- `shadowMap.enabled = true`, `shadowMap.type = THREE.PCFSoftShadowMap`, **`shadowMap.autoUpdate = false` + one `needsUpdate`** — the sun and all casters are static, so the 2048² map is rendered once instead of every frame (moving cars/pedestrians have `castShadow = false` so they don't freeze shadows).
 - `toneMapping = THREE.ACESFilmicToneMapping`, `toneMappingExposure = 1.2`
 
 ## Camera Motion
@@ -124,6 +124,15 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
   - Smoothing: lerp factor 0.1 toward drag target.
   - On release: idle sway blends back in (targetYaw/targetPitch lerp toward idle at 0.02).
 - **Never rotates through walls or below floor**: Hard clamps + idle amplitudes kept small.
+
+### Bug 4: Page became super laggy after the aesthetics pass (370b9ed..dc17ae4) — fixed on fm/window-city-view-lag-fix
+**Measured trigger vs symptom** (headless SwiftShader, CDP rAF deltas, seed 42): dc17ae4 rendered **>12 s/frame** at 1280×657; 370b9ed rendered ~6.8 s/frame. Counterfactuals (one change at a time, same harness): removing the ~34 `PointLight`s → ~7.5 s/frame; removing `transmission > 0` from glass/car windows → ~8 s/frame and rendered triangles 74k→37k; both together → ~2.8 s/frame.
+**Root causes** (in order of cost):
+1. One `PointLight` per street lamp within 70 m (~34 at seed 42). In three.js' forward renderer every point light is evaluated **per fragment on every lit material** — 34 of them made the frame cost explode.
+2. `transmission: 0.98` on the window glass (pre-existing) plus `transmission: 0.3` on the new car-window material: any `transmission > 0` object makes the renderer **re-render the entire opaque scene into a full-screen transmission target every frame** (r160 render-list rule: `transmission > 0` → transmission list, regardless of `transparent`).
+3. The 2048² PCFSoft shadow map was re-rendered with all casters **every frame** even though the sun and all casters are static.
+**Fix**: cap point lights to the 4 nearest lamps (<60 m); glass/car windows use plain transparent materials (transmission 0 — visually identical at opacity 0.03/0.6); `shadowMap.autoUpdate = false` + one `needsUpdate` (cars/pedestrians now `castShadow = false` so moving objects don't freeze shadows); merged each car's windows+wheels+lights into one InstancedMesh with material groups (also fixes wheels/lights detaching from the moving body — previously only `bodyMesh`'s matrix was updated); fixed missing `side` on `lampPositions` (NaN lamp geometry → NaN bounding sphere culled the whole lamp mesh and logged console errors); hoisted per-frame `Object3D`/`Vector3` allocations out of `animate`/`updateCars`/`updatePedestrians`.
+**Trade-off**: cars/pedestrians no longer cast dynamic shadows (their shadows would freeze against the static map); building/lamp/room shadows — the visible dusk long shadows — are unchanged. Result: ~2.4 s/frame at 1280×657 (>5× faster than broken, and faster than the old 370b9ed at 6.8 s/frame) with the same dusk look, lit windows, visible traffic, clear glass and clamped drag camera.
 
 ## Animation Loop
 - `requestAnimationFrame` with delta time (seconds).
@@ -283,11 +292,13 @@ window.__pedAnimData = pedAnimData;
 | mulberry32 seeded RNG | Deterministic, fast, no external deps |
 
 ## Performance Achieved
-- **Draw calls**: ~330 (target <900) ✓
-- **Shadow map**: 2048² single directional light ✓
-- **Pixel ratio**: `Math.min(devicePixelRatio, 2)` ✓
-- **Per-frame allocations**: Minimal (reuse dummy Object3D, pre-allocated arrays) ✓
-- **Headless FPS**: ~30–50 (software WebGL) ✓
+- **Draw calls**: ~206–210 main pass at seed 42 (target <900) ✓ — the old ~330 included the transmission pass; rendered triangles dropped 74k → 37k when it was removed.
+- **Lights**: 1 hemisphere + 1 directional + 1 ambient + **4** point lights (was ~34 — the main lag cause).
+- **Transmission pass**: removed (glass and car windows use plain transparent materials; visually identical at these opacities).
+- **Shadow map**: 2048² PCFSoft single directional light, rendered **once** (static) instead of per frame.
+- **Pixel ratio**: `Math.min(devicePixelRatio, 2)` (unchanged; not the trigger — repro at dpr=1).
+- **Per-frame allocations**: none in the hot loop (shared `animDummy` Object3D, hoisted camera vectors).
+- **Headless real-time FPS (SwiftShader, CDP rAF deltas)**: at 1280×657 seed 42, broken dc17ae4 = **>12 s/frame (~0.08 FPS)**; fixed = **~2.4 s/frame (~0.4 FPS)**. At 800×600, 3 s sample: broken 1 frame (0.33 FPS) vs fixed 6 frames (**2.0 FPS, ~577 ms/frame**). Software WebGL stays slow in absolute terms; the fix is a >5× relative improvement and removes what made it pathological (34 point lights, full-screen transmission re-render, per-frame 2048² shadow re-render). On hardware GPUs the fixed scene (≈210 draw calls, 37k triangles, 4 point lights, no transmission pass, one-time shadow map) runs at full refresh rate. Note: `--virtual-time-budget` screenshots fast-forward rAF and do **not** measure real frame rate.
 
 ## Verification Checklist (Headless Chrome)
 1. `node --check src/main.js` → syntax OK ✓

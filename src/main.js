@@ -129,6 +129,8 @@ const SIDEWALK_WIDTH = 3;
 // Car/pedestrian animation data (for instanced meshes)
 const carAnimData = [];
 const pedAnimData = [];
+// Shared scratch object for per-frame instance-matrix updates (avoids per-frame allocation)
+const animDummy = new THREE.Object3D();
 
 // Mouse drag camera control state
 let isDragging = false;
@@ -350,9 +352,13 @@ function createRoom() {
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x8b7355, roughness: 0.8 });
   const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xf5f0e8, roughness: 0.95 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x3d2b1f, roughness: 0.7 });
+  // Clear glass: plain transparent pane. NOTE: any material with transmission > 0
+  // makes three.js re-render the entire opaque scene into a full-screen transmission
+  // target every frame — that pass alone doubled the frame cost, so we keep it at 0
+  // (the pane reads as invisible open glass either way at opacity 0.03).
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, metalness: 0, roughness: 0, transmission: 0.98,
-    thickness: 0.01, transparent: true, opacity: 0.03, side: THREE.DoubleSide
+    color: 0xffffff, metalness: 0, roughness: 0.1, transmission: 0,
+    transparent: true, opacity: 0.03, side: THREE.DoubleSide
   });
 
   // Floor
@@ -493,7 +499,7 @@ function createCity() {
     for (let x = -CITY_EXTENT/2; x < CITY_EXTENT/2; x += 40) {
       if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && y > KEEP_OUT_BOX.minZ && y < KEEP_OUT_BOX.maxZ) continue;
       for (const side of [-1, 1]) {
-        lampPositions.push({ x: x + randFloat(-2, 2), z: y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5 });
+        lampPositions.push({ x: x + randFloat(-2, 2), z: y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, side });
       }
     }
   }
@@ -501,7 +507,7 @@ function createCity() {
     for (let z = -CITY_EXTENT/2; z < CITY_EXTENT/2; z += 40) {
       if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && z > KEEP_OUT_BOX.minZ && z < KEEP_OUT_BOX.maxZ) continue;
       for (const side of [-1, 1]) {
-        lampPositions.push({ x: x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, z: z + randFloat(-2, 2) });
+        lampPositions.push({ x: x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, z: z + randFloat(-2, 2), side });
       }
     }
   }
@@ -740,7 +746,9 @@ function createCars(cityData) {
   const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
   const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
-  const windowMat = new THREE.MeshPhysicalMaterial({ color: 0x223344, metalness: 0.1, roughness: 0.1, transmission: 0.3, thickness: 0.01, transparent: true, opacity: 0.6 });
+  // Car glass: standard transparent material — transmission > 0 would add these
+  // windows to the (full-screen re-render) transmission pass for no visible gain.
+  const windowMat = new THREE.MeshStandardMaterial({ color: 0x223344, metalness: 0.1, roughness: 0.15, transparent: true, opacity: 0.6 });
 
   for (const [shapeName, cars] of carsByShape) {
     const count = cars.length;
@@ -791,32 +799,24 @@ function createCars(cityData) {
     bodyGeoMerged.computeBoundingSphere();
     bodyGeoMerged.computeBoundingBox();
     const bodyMesh = new THREE.InstancedMesh(bodyGeoMerged, bodyMat, count);
-    bodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+    bodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); bodyMesh.receiveShadow = true;
+    // Moving objects do not cast shadows: the shadow map is rendered once (static),
+    // so a moving caster would leave a frozen shadow behind.
+    bodyMesh.castShadow = false;
     carGroup.add(bodyMesh);
 
-    windowGeo.computeBoundingSphere();
-    windowGeo.computeBoundingBox();
-    const windowMesh = new THREE.InstancedMesh(windowGeo, windowMat, count);
-    windowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); windowMesh.castShadow = true;
-    carGroup.add(windowMesh);
-
-    wheelsMerged.computeBoundingSphere();
-    wheelsMerged.computeBoundingBox();
-    const wheelsMesh = new THREE.InstancedMesh(wheelsMerged, wheelMat, count);
-    wheelsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); wheelsMesh.castShadow = true;
-    carGroup.add(wheelsMesh);
-
-    headlightsMerged.computeBoundingSphere();
-    headlightsMerged.computeBoundingBox();
-    const headlightsMesh = new THREE.InstancedMesh(headlightsMerged, headlightMat, count);
-    headlightsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    carGroup.add(headlightsMesh);
-
-    taillightsMerged.computeBoundingSphere();
-    taillightsMerged.computeBoundingBox();
-    const taillightsMesh = new THREE.InstancedMesh(taillightsMerged, taillightMat, count);
-    taillightsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    carGroup.add(taillightsMesh);
+    // Windows + wheels + lights merged into ONE InstancedMesh with 4 material groups:
+    // one instanceMatrix to update per car (instead of 4), and 4 fewer draw calls per shape.
+    windowGeo.computeBoundingSphere(); windowGeo.computeBoundingBox();
+    wheelsMerged.computeBoundingSphere(); wheelsMerged.computeBoundingBox();
+    headlightsMerged.computeBoundingSphere(); headlightsMerged.computeBoundingBox();
+    taillightsMerged.computeBoundingSphere(); taillightsMerged.computeBoundingBox();
+    const partsGeoMerged = BufferGeometryUtils.mergeBufferGeometries(
+      [windowGeo, wheelsMerged, headlightsMerged, taillightsMerged], true);
+    partsGeoMerged.computeBoundingSphere(); partsGeoMerged.computeBoundingBox();
+    const partsMesh = new THREE.InstancedMesh(partsGeoMerged, [windowMat, wheelMat, headlightMat, taillightMat], count);
+    partsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); partsMesh.castShadow = false;
+    carGroup.add(partsMesh);
 
     // Instance colors
     const colorArray = new Float32Array(count * 3);
@@ -840,19 +840,13 @@ function createCars(cityData) {
       dummy.updateMatrix();
 
       bodyMesh.setMatrixAt(i, dummy.matrix);
-      windowMesh.setMatrixAt(i, dummy.matrix);
-      wheelsMesh.setMatrixAt(i, dummy.matrix);
-      headlightsMesh.setMatrixAt(i, dummy.matrix);
-      taillightsMesh.setMatrixAt(i, dummy.matrix);
+      partsMesh.setMatrixAt(i, dummy.matrix);
 
-      carAnimData.push({ mesh: bodyMesh, index: i, ...c, scaleX: sx, scaleY: sy, scaleZ: sz });
+      carAnimData.push({ mesh: bodyMesh, partsMesh, index: i, ...c, scaleX: sx, scaleY: sy, scaleZ: sz });
     }
 
     bodyMesh.instanceMatrix.needsUpdate = true;
-    windowMesh.instanceMatrix.needsUpdate = true;
-    wheelsMesh.instanceMatrix.needsUpdate = true;
-    headlightsMesh.instanceMatrix.needsUpdate = true;
-    taillightsMesh.instanceMatrix.needsUpdate = true;
+    partsMesh.instanceMatrix.needsUpdate = true;
   }
 
   return carGroup;
@@ -947,13 +941,13 @@ function createPedestrians(cityData) {
     shoesMerged.computeBoundingBox();
 
     const clothingMesh = new THREE.InstancedMesh(clothingMerged, bodyMat, count);
-    clothingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); clothingMesh.castShadow = true; pedGroup.add(clothingMesh);
+    clothingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); clothingMesh.castShadow = false; pedGroup.add(clothingMesh);
     const skinMesh = new THREE.InstancedMesh(headGeo, skinMat, count);
-    skinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); skinMesh.castShadow = true; pedGroup.add(skinMesh);
+    skinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); skinMesh.castShadow = false; pedGroup.add(skinMesh);
     const hairMesh = new THREE.InstancedMesh(hairGeo, hairMat, count);
-    hairMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); hairMesh.castShadow = true; pedGroup.add(hairMesh);
+    hairMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); hairMesh.castShadow = false; pedGroup.add(hairMesh);
     const shoesMesh = new THREE.InstancedMesh(shoesMerged, shoeMat, count);
-    shoesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shoesMesh.castShadow = true; pedGroup.add(shoesMesh);
+    shoesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shoesMesh.castShadow = false; pedGroup.add(shoesMesh);
 
     // Instance colors
     const clothingColorArray = new Float32Array(count * 3);
@@ -1004,7 +998,7 @@ function createPedestrians(cityData) {
 // ============================================================================
 function updateCars(delta) {
   const bounds = CITY_EXTENT / 2 + 25;
-  const dummy = new THREE.Object3D();
+  const dummy = animDummy;
   for (const car of carAnimData) {
     const speed = car.speed * delta;
     if (car.roadType === 'h') {
@@ -1024,12 +1018,15 @@ function updateCars(delta) {
     dummy.updateMatrix();
     car.mesh.setMatrixAt(car.index, dummy.matrix);
     car.mesh.instanceMatrix.needsUpdate = true;
+    // Keep the merged parts (windows/wheels/lights) attached to the body
+    car.partsMesh.setMatrixAt(car.index, dummy.matrix);
+    car.partsMesh.instanceMatrix.needsUpdate = true;
   }
 }
 
 function updatePedestrians(delta) {
   const bounds = CITY_EXTENT / 2 + 15;
-  const dummy = new THREE.Object3D();
+  const dummy = animDummy;
   for (const ped of pedAnimData) {
     const speed = ped.speed * delta;
     ped.x += ped.walkDirX * speed;
@@ -1151,6 +1148,10 @@ function init() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // Static shadow map: the sun and every shadow-casting object are static, so render
+  // the 2048² shadow map ONCE instead of re-rendering all casters into it every frame.
+  // (Moving cars/pedestrians have castShadow=false so they don't freeze shadows.)
+  renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.6;
 
   const CAMERA_DISTANCE_FROM_WINDOW = 0.9; const CAMERA_HEIGHT = 1.65; const CAMERA_FOV = 70;
@@ -1187,14 +1188,19 @@ function init() {
   sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
   const ambient = new THREE.AmbientLight(0x7a7aa0, 0.35); scene.add(ambient);
 
-  // Nearby street lamp point lights (brighter, wider)
+  // Street lamp point lights — keep only the few nearest lamps as real lights.
+  // Every PointLight is evaluated per-fragment on every lit material in the forward
+  // renderer; ~34 of them (the old "dist < 70" loop) made the frame cost explode.
+  // The 4 nearest lamps still give the warm light pools on the street right outside.
   const { lampPositions } = city.userData;
-  for (const lp of lampPositions) {
-    const dist = Math.hypot(lp.x, lp.z - cameraBaseZ);
-    if (dist < 70) {
-      const pl = new THREE.PointLight(0xfff0d0, 1.2, 35, 1.8);
-      pl.position.set(lp.x, 5.65, lp.z); scene.add(pl);
-    }
+  const nearLamps = lampPositions
+    .map((lp) => ({ lp, dist: Math.hypot(lp.x, lp.z - cameraBaseZ) }))
+    .filter((o) => o.dist < 60)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 4);
+  for (const { lp } of nearLamps) {
+    const pl = new THREE.PointLight(0xfff0d0, 1.2, 35, 1.8);
+    pl.position.set(lp.x, 5.65, lp.z); scene.add(pl);
   }
 
   // Ground plane
@@ -1204,6 +1210,10 @@ function init() {
   window.addEventListener('resize', onResize); setupMouseControls();
 
   let lastTime = performance.now();
+  const camForward = new THREE.Vector3();
+  const camTarget = new THREE.Vector3();
+  const Y_AXIS = new THREE.Vector3(0, 1, 0);
+  const X_AXIS = new THREE.Vector3(1, 0, 0);
   function animate(time) {
     const delta = (time - lastTime) / 1000; lastTime = time;
     updateCars(delta); updatePedestrians(delta); updateSky(delta, sky);
@@ -1222,8 +1232,8 @@ function init() {
     currentPitch = THREE.MathUtils.clamp(currentPitch, PITCH_CLAMP_MIN, PITCH_CLAMP_MAX);
 
     camera.position.x = idleDriftX; camera.position.y = CAMERA_HEIGHT + idleDriftY; camera.position.z = cameraBaseZ + idleDriftZ;
-    const forward = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentYaw).applyAxisAngle(new THREE.Vector3(1, 0, 0), -currentPitch);
-    const target = new THREE.Vector3().copy(camera.position).add(forward.multiplyScalar(100)); camera.lookAt(target);
+    const forward = camForward.set(0, 0, 1).applyAxisAngle(Y_AXIS, currentYaw).applyAxisAngle(X_AXIS, -currentPitch);
+    const target = camTarget.copy(camera.position).add(forward.multiplyScalar(100)); camera.lookAt(target);
 
     renderer.render(scene, camera);
     if (window.__scene) window.__scene.drawCalls = renderer.info.render.calls;
