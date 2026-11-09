@@ -136,7 +136,7 @@ let dragStartX = 0, dragStartY = 0;
 let targetYaw = 0, targetPitch = 0;
 let currentYaw = 0, currentPitch = 0;
 const YAW_CLAMP = THREE.MathUtils.degToRad(70);
-const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-25);
+const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-15);
 const PITCH_CLAMP_MAX = THREE.MathUtils.degToRad(35);
 const DRAG_SENSITIVITY = 0.004;
 const LERP_FACTOR = 0.1;
@@ -1153,14 +1153,14 @@ function init() {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.6;
 
-  const CAMERA_DISTANCE_FROM_WINDOW = 0.7; const CAMERA_HEIGHT = 1.35; const CAMERA_FOV = 72;
+  const CAMERA_DISTANCE_FROM_WINDOW = 0.9; const CAMERA_HEIGHT = 1.65; const CAMERA_FOV = 70;
   const cameraBaseZ = WINDOW_PLANE_Z - CAMERA_DISTANCE_FROM_WINDOW;
-  // Look target at street level (~0.15m) about 25m out, so we see the nearest road clearly
-  const lookTarget = new THREE.Vector3(0, 0.15, WINDOW_PLANE_Z + 25);
+  // Look target at mid-building height (~3m) about 35m out — keeps view through window, shows street & buildings
+  const lookTarget = new THREE.Vector3(0, 3.0, WINDOW_PLANE_Z + 35);
 
-  const PAN_AMPLITUDE = THREE.MathUtils.degToRad(2.5); const TILT_AMPLITUDE = THREE.MathUtils.degToRad(1.5);
+  const PAN_AMPLITUDE = THREE.MathUtils.degToRad(2.5); const TILT_AMPLITUDE = THREE.MathUtils.degToRad(1.0);
   const PAN_PERIOD = 14.0; const TILT_PERIOD = 10.0;
-  const DRIFT_AMPLITUDE = 0.05; const DRIFT_PERIOD_X = 18.0; const DRIFT_PERIOD_Y = 14.0; const DRIFT_PERIOD_Z = 16.0;
+  const DRIFT_AMPLITUDE = 0.04; const DRIFT_PERIOD_X = 18.0; const DRIFT_PERIOD_Y = 14.0; const DRIFT_PERIOD_Z = 16.0;
 
   const aspect = window.innerWidth / window.innerHeight;
   camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.05, 600);

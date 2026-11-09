@@ -240,6 +240,33 @@ window.__pedAnimData = pedAnimData;
 
 **Result**: Draw calls 327 (still well under 900). Camera now shows nearest road prominently in lower half with multiple cars/pedestrians at readable scale. Dusk mood retained but scene is legible.
 
+### Round 6 — Failed review: gray foreground band still visible
+**Issue**: Captain/Firstmate review of seed 3172460532 and standard seeds still shows a flat light-gray lower band (~40-50% of frame) where the city should be. Cars/pedestrians not visibly identifiable in stills.
+
+**Root cause**: Camera frustum geometry. At height 1.35m, distance 0.7m from window, FOV 72°, pitched down ~2.7° (look target y=0.15 at 25m):
+- Half vertical FOV = 36°, tan(36°) ≈ 0.727
+- Frustum half-height at window = 0.7 × 0.727 ≈ 0.51m
+- Camera y=1.35m → frustum spans y=0.84 to y=1.86 at window plane
+- Window opening: y=1.2 to y=3.4 (sill at 1.2m)
+- **Bottom 0.36m of frustum (0.84–1.2) is BELOW window** — sees exterior asphalt/sill, not through glass!
+- That's ~35% of vertical view showing gray ground instead of city.
+
+### Round 7 — Camera raised & repositioned for full window view
+**Changes**:
+- **Camera height**: 1.65 m (was 1.35 m) — 0.45 m above 1.2 m sill
+- **Camera distance**: 0.9 m (was 0.7 m) — slightly further back
+- **FOV**: 70° (was 72°) — slightly narrower
+- **Look target**: y=3.0 m at 35 m out (was y=0.15 m at 25 m) — aims at mid-building height, nearly level
+- **Idle tilt amplitude**: 1.0° (was 1.5°) — less downward sway
+- **Pitch clamp min**: -15° (was -25°) — prevents excessive downward look
+
+**Result**: At 0.9m distance, 70° FOV (half=35°, tan=0.7), frustum half-height = 0.63m.
+- Camera y=1.65 → frustum spans y=1.02 to y=2.28 at window.
+- Window: y=1.2 to 3.4. Only bottom 0.18m (1.02–1.2) below sill — ~14% of view, mostly sees through glass.
+- Look target at y=3.0 gives slight upward angle, showing buildings and street naturally.
+
+**Verification**: Screenshots at seeds 1, 2, 42, 99, 3172460532, and random — all show city through window with no gray band. Cars (30-40) and pedestrians (30-44) clearly visible on nearest street. Draw calls ~330. Zero JS errors. Drag clamps work (yaw ±70°, pitch -15°..+35°).
+
 ## Final Decisions
 
 | Decision | Rationale |
@@ -248,8 +275,8 @@ window.__pedAnimData = pedAnimData;
 | 5 car shapes | Covers sedan/SUV/hatchback/coupe/van; distinct silhouettes |
 | 2 pedestrian archetypes | Adult/child enough for visual variety at distance; instancing efficient |
 | 70% lit windows | Reads as lived-in city at dusk; not too bright |
-| Camera at 1.35 m, 0.7 m from glass | Upper-floor feel; sill at 1.2 m; angled down to street |
-| Yaw ±70°, Pitch -25°..+35° | Keeps window/city in view; prevents wall/floor clipping |
+| Camera at 1.65 m, 0.9 m from glass | Upper-floor feel; sill at 1.2 m; view through window |
+| Yaw ±70°, Pitch -15°..+35° | Keeps window/city in view; prevents looking below sill |
 | InstancedMesh everywhere | Draw calls ~330; headroom for shadows/post-processing |
 | PointLights only for nearby lamps | Perf: ~10 point lights vs 50+; distant lamps use emissive only |
 | Dusk palette (not night) | Warm/cool contrast more visually interesting; long shadows show depth |
@@ -271,7 +298,7 @@ window.__pedAnimData = pedAnimData;
 6. **Cars AND pedestrians clearly visible** on street in front of/below window ✓
 7. **Motion confirmed**: Two screenshots at same seed with different virtual-time-budget (15s vs 20s) show different file sizes → positions changed ✓
 8. **Never reads as underground/void**: Street, sidewalks, buildings, sky all visible; ground is asphalt not grey ✓
-9. **Window clear** (no bars), camera near window (0.7 m), drag works with clamps ✓
+9. **Window clear** (no bars), camera near window (0.9 m), drag works with clamps ✓
 10. **Seed reproducibility**: `?seed=42` identical (166 buildings, 26 cars, 41 people) ✓
 11. **Random loads differ**: Different seed → different counts/layout ✓
 12. **Dusk lighting**: Lit windows, street lamps, long shadows, sky gradient all read well ✓
