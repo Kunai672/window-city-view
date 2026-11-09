@@ -14,14 +14,14 @@ Then open http://localhost:8080 in a browser.
 
 ## Controls
 
-- **Mouse drag**: Click and drag on the canvas to rotate the view (yaw/pitch). Yaw clamped to ±70°, pitch clamped to -25°..+35°. Motion is smoothed (lerp). Release to resume gentle idle sway.
+- **Mouse drag**: Click and drag on the canvas to rotate the view (yaw/pitch). Yaw clamped to ±70°, pitch clamped to -15°..+35°. Motion is smoothed (lerp). Release to resume gentle idle sway.
 - Reload the page for a new random city.
 - Use `?seed=<number>` in the URL to reproduce a specific city (e.g. `http://localhost:8080/?seed=42`).
 
 ## Features
 
 - **Room interior**: Floor, walls, ceiling, window with frame and sill (no muntin bars — clear glass). Small potted plant and curtain hint on sill for coziness.
-- **Camera position**: ~1.0 m from window plane, eye level at 1.6 m (window sill at 1.2 m), 70° FOV for an immersive upper-floor view looking slightly down toward the street.
+- **Camera position**: ~0.9 m from window plane, eye level at 1.65 m (window sill at 1.2 m), 70° FOV for an immersive upper-floor view through the window showing street and buildings.
 - **Clear window**: Glass pane uses `MeshPhysicalMaterial` with transmission 0.98, opacity 0.03, no tint — reads as essentially invisible open glass.
 - **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. 1–4 buildings per block, heights 12–100 m.
 - **Building keep-out zone**: Guaranteed 25 m clearance in front of window — no building can intersect the room or the keep-out volume. Ground plane covers room footprint.
