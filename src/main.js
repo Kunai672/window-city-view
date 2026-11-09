@@ -1073,15 +1073,16 @@ function createSky() {
   const skyCanvas = document.createElement('canvas'); skyCanvas.width = 1024; skyCanvas.height = 512;
   const ctx = skyCanvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0.0, '#0d1b3a'); grad.addColorStop(0.35, '#1a2d5e');
-  grad.addColorStop(0.55, '#3d3a5c'); grad.addColorStop(0.65, '#8b4a3c');
-  grad.addColorStop(0.75, '#d4763a'); grad.addColorStop(0.85, '#f0a85a'); grad.addColorStop(1.0, '#ffd8a0');
+  // Brighter dusk gradient: less dark zenith, warmer horizon
+  grad.addColorStop(0.0, '#1a2d5a'); grad.addColorStop(0.3, '#2a4a7a');
+  grad.addColorStop(0.5, '#4a4a6a'); grad.addColorStop(0.6, '#a06a4a');
+  grad.addColorStop(0.7, '#d89050'); grad.addColorStop(0.8, '#f0b860'); grad.addColorStop(1.0, '#ffe8a0');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, 1024, 512);
-  ctx.globalAlpha = 0.15;
-  for (let i = 0; i < 20; i++) {
+  ctx.globalAlpha = 0.12;
+  for (let i = 0; i < 15; i++) {
     const y = randFloat(100, 300), h = randFloat(5, 20);
     const cgrad = ctx.createLinearGradient(0, y, 0, y + h);
-    cgrad.addColorStop(0, 'rgba(255,255,255,0)'); cgrad.addColorStop(0.5, 'rgba(255,240,220,0.4)'); cgrad.addColorStop(1, 'rgba(255,255,255,0)');
+    cgrad.addColorStop(0, 'rgba(255,255,255,0)'); cgrad.addColorStop(0.5, 'rgba(255,245,220,0.3)'); cgrad.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = cgrad; ctx.fillRect(0, y, 1024, h);
   }
   ctx.globalAlpha = 1;
@@ -1143,18 +1144,19 @@ function setupMouseControls() {
 // ============================================================================
 function init() {
   scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x1a2d5e, 30, 350);
+  scene.fog = new THREE.Fog(0x2a3d6e, 50, 400);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.2;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.6;
 
-  const CAMERA_DISTANCE_FROM_WINDOW = 1.0; const CAMERA_HEIGHT = 1.6; const CAMERA_FOV = 70;
+  const CAMERA_DISTANCE_FROM_WINDOW = 0.7; const CAMERA_HEIGHT = 1.35; const CAMERA_FOV = 72;
   const cameraBaseZ = WINDOW_PLANE_Z - CAMERA_DISTANCE_FROM_WINDOW;
-  const lookTarget = new THREE.Vector3(0, WINDOW_BOTTOM - 0.5, WINDOW_PLANE_Z + 30);
+  // Look target at street level (~0.15m) about 25m out, so we see the nearest road clearly
+  const lookTarget = new THREE.Vector3(0, 0.15, WINDOW_PLANE_Z + 25);
 
   const PAN_AMPLITUDE = THREE.MathUtils.degToRad(2.5); const TILT_AMPLITUDE = THREE.MathUtils.degToRad(1.5);
   const PAN_PERIOD = 14.0; const TILT_PERIOD = 10.0;
@@ -1175,22 +1177,22 @@ function init() {
   const pedGroup = createPedestrians(city); scene.add(pedGroup);
   const sky = createSky(); scene.add(sky);
 
-  // Lighting - Dusk
-  const hemiLight = new THREE.HemisphereLight(0x3a4a6e, 0x4a3a2a, 0.5); scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffd8a0, 1.8);
+  // Lighting - Dusk (brighter for visibility)
+  const hemiLight = new THREE.HemisphereLight(0x5a6aa0, 0x6a5a3a, 0.7); scene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xffe8c0, 2.2);
   sunLight.position.set(-100, 60, 50).normalize(); sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 2048; sunLight.shadow.mapSize.height = 2048;
   sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 450;
   sunLight.shadow.camera.left = -220; sunLight.shadow.camera.right = 220; sunLight.shadow.camera.top = 220; sunLight.shadow.camera.bottom = -220;
   sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
-  const ambient = new THREE.AmbientLight(0x5a5a7a, 0.25); scene.add(ambient);
+  const ambient = new THREE.AmbientLight(0x7a7aa0, 0.35); scene.add(ambient);
 
-  // Nearby street lamp point lights
+  // Nearby street lamp point lights (brighter, wider)
   const { lampPositions } = city.userData;
   for (const lp of lampPositions) {
     const dist = Math.hypot(lp.x, lp.z - cameraBaseZ);
-    if (dist < 60) {
-      const pl = new THREE.PointLight(0xfff0d0, 0.8, 25, 1.5);
+    if (dist < 70) {
+      const pl = new THREE.PointLight(0xfff0d0, 1.2, 35, 1.8);
       pl.position.set(lp.x, 5.65, lp.z); scene.add(pl);
     }
   }

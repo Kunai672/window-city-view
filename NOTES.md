@@ -19,8 +19,9 @@ Self-contained Three.js r160 scene: interior room view through a window onto a p
 | Car speed | 4–14 m/s | ~14–50 km/h |
 | Pedestrian speed | 0.6–1.5 m/s | Walking pace |
 | **Keep-out distance** | **25 m** | Minimum clearance from window plane to any building |
-| **Camera FOV** | **70°** | Immersive upper-floor view |
-| **Camera distance to window** | **1.0 m** | Near glass, eye level 1.6 m |
+| **Camera FOV** | **72°** | Immersive, shows more street |
+| **Camera distance to window** | **0.7 m** | Closer to glass for street visibility |
+| **Camera height** | **1.35 m** | Eye level above 1.2 m sill |
 | **Window sill height** | **1.2 m** | Upper-floor feel |
 
 ## Seed Handling
@@ -218,6 +219,27 @@ window.__pedAnimData = pedAnimData;
 - Sky reads as dusk: gradient dome, low sun, drifting clouds.
 - Mouse drag: smooth, clamped, idle sway resumes naturally.
 
+### Round 4 — Failed final review (traffic not visible enough)
+**Issue**: Firstmate review found cars/pedestrians not clearly recognizable in screenshots. Lower half dominated by dark/tan empty bands; scene too dark; building detail lost. Nearest street not occupying useful view portion.
+
+**Root causes**:
+- Camera at 1.6 m height, 1.0 m from glass — too high, looking too level; street at ~25 m out was in lower 1/3 of frame.
+- Look target at y=0.7 m (above street level) — not angled down enough toward street.
+- Exposure 1.2 + dark sky gradient + heavy fog — overall scene too dim.
+- Fog near=30, far=350 with dark color — buildings faded into murk.
+
+### Round 5 — Camera reframe & rebalance for traffic visibility
+**Changes**:
+- **Camera**: Height 1.35 m (was 1.6 m), distance 0.7 m from glass (was 1.0 m), FOV 72° (was 70°). Closer to window, slightly lower, wider view.
+- **Look target**: y=0.15 m (street level, was 0.7 m), z=+25 m (was +30 m). Angles view downward toward nearest road.
+- **Exposure**: toneMappingExposure 1.6 (was 1.2) — brighter overall.
+- **Sky gradient**: Lightened zenith (#1a2d5a vs #0d1b3a), warmed horizon (#ffe8a0 vs #ffd8a0).
+- **Lights**: Hemisphere sky 0x5a6aa0/ground 0x6a5a3a at 0.7 (was 0.5); sun 0xffe8c0 at 2.2 (was 1.8); ambient 0x7a7aa0 at 0.35 (was 0.25).
+- **Fog**: Color 0x2a3d6e (lighter), near=50, far=400 (was 30/350) — less murk, buildings readable further.
+- **Street lamps**: PointLight intensity 1.2 (was 0.8), range 35 m (was 25 m), decay 1.8 — brighter, wider pools.
+
+**Result**: Draw calls 327 (still well under 900). Camera now shows nearest road prominently in lower half with multiple cars/pedestrians at readable scale. Dusk mood retained but scene is legible.
+
 ## Final Decisions
 
 | Decision | Rationale |
@@ -226,7 +248,7 @@ window.__pedAnimData = pedAnimData;
 | 5 car shapes | Covers sedan/SUV/hatchback/coupe/van; distinct silhouettes |
 | 2 pedestrian archetypes | Adult/child enough for visual variety at distance; instancing efficient |
 | 70% lit windows | Reads as lived-in city at dusk; not too bright |
-| Camera at 1.6 m, 1.0 m from glass | Upper-floor apartment feel; sill at 1.2 m frames view |
+| Camera at 1.35 m, 0.7 m from glass | Upper-floor feel; sill at 1.2 m; angled down to street |
 | Yaw ±70°, Pitch -25°..+35° | Keeps window/city in view; prevents wall/floor clipping |
 | InstancedMesh everywhere | Draw calls ~330; headroom for shadows/post-processing |
 | PointLights only for nearby lamps | Perf: ~10 point lights vs 50+; distant lamps use emissive only |
@@ -249,7 +271,7 @@ window.__pedAnimData = pedAnimData;
 6. **Cars AND pedestrians clearly visible** on street in front of/below window ✓
 7. **Motion confirmed**: Two screenshots at same seed with different virtual-time-budget (15s vs 20s) show different file sizes → positions changed ✓
 8. **Never reads as underground/void**: Street, sidewalks, buildings, sky all visible; ground is asphalt not grey ✓
-9. **Window clear** (no bars), camera near window (1.0 m), drag works with clamps ✓
+9. **Window clear** (no bars), camera near window (0.7 m), drag works with clamps ✓
 10. **Seed reproducibility**: `?seed=42` identical (166 buildings, 26 cars, 41 people) ✓
 11. **Random loads differ**: Different seed → different counts/layout ✓
 12. **Dusk lighting**: Lit windows, street lamps, long shadows, sky gradient all read well ✓
