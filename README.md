@@ -1,6 +1,6 @@
 # Window City View
 
-A self-contained Three.js scene: a camera sits inside a room looking out through a window onto a procedurally generated city with animated car traffic and pedestrians. Every load generates a different city (or use `?seed=` to reproduce one).
+A self-contained Three.js scene: a camera sits inside a high-rise room looking out through a window onto a procedurally generated city with animated car traffic and pedestrians. Every load generates a different city (or use `?seed=` to reproduce one).
 
 ## How to Run
 
@@ -14,28 +14,66 @@ Then open http://localhost:8080 in a browser.
 
 ## Controls
 
-- **Mouse drag**: Click and drag on the canvas to rotate the view (yaw/pitch). Yaw clamped to ±70°, pitch clamped to -15°..+35°. Motion is smoothed (lerp). Release to resume gentle idle sway.
+- **Mouse drag**: Click and drag on the canvas to rotate the view (yaw/pitch). Yaw clamped to ±70°, pitch clamped to -75°..+30° (high-rise: deep downward pitch allowed to look down at the city from ~25 floors up). Motion is smoothed (lerp). Release to resume gentle idle sway.
 - Reload the page for a new random city.
 - Use `?seed=<number>` in the URL to reproduce a specific city (e.g. `http://localhost:8080/?seed=42`).
+- Optional view sharing: `?yaw=<deg>&pitch=<deg>` overrides initial camera angles (clamped).
+
+## Asset Gallery
+
+Open `assets.html` (or http://localhost:8080/assets.html) to preview every asset variant in a labeled grid with a slow turntable. Drag to orbit, double-click to toggle auto-spin. All variants come from `src/assets.js` — the single source of truth shared with the main scene.
 
 ## Features
 
-- **Room interior**: Floor, walls, ceiling, window with frame and sill (no muntin bars — clear glass). Small potted plant and curtain hint on sill for coziness.
-- **Camera position**: ~0.9 m from window plane, eye level at 1.65 m (window sill at 1.2 m), 70° FOV for an immersive upper-floor view through the window showing street and buildings.
-- **Clear window**: Glass pane is a transparent `MeshPhysicalMaterial` (transmission 0, opacity 0.03, no tint) — reads as essentially invisible open glass. (Any `transmission > 0` would make three.js re-render the whole scene into a full-screen target every frame, so it is kept at 0.)
-- **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. 1–4 buildings per block, heights 12–100 m.
-- **Building keep-out zone**: Guaranteed 25 m clearance in front of window — no building can intersect the room or the keep-out volume. Ground plane covers room footprint.
+- **High-rise interior**: Camera at floor 25 (~90 m up), room positioned at the south face of our own tower. Window sill at 1.2 m, eye level at 1.65 m above floor.
+- **Clear window**: Glass pane is a transparent `MeshPhysicalMaterial` (transmission 0, opacity 0.03, no tint) — reads as essentially invisible open glass.
+- **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. 1–4 buildings per block, heights by style.
+- **Our building plot**: The block containing (0,0) is reserved for our high-rise tower. No other buildings crowd a 15 m margin around it; a 45 m "low-rise ring" keeps the skyline beyond our floor level.
+- **Building keep-out zone**: Guaranteed 25 m clearance in front of window — no building can intersect the room or the keep-out volume.
 - **Continuous roads**: Each street drawn as a full-length strip spanning the entire city extent — no gaps between intersections. Crosswalks at every intersection.
-- **Facade variants**: 8 texture styles (brick, concrete, glass curtain wall, eclectic) with per-building color tint, procedural window grids (70% lit at dusk), material detailing (brick courses, panel joints, mullions).
-- **Rooftop clutter**: AC units, water towers, antennas, parapets on ~40% of buildings.
+- **Building styles** (from ASSETS registry): Residential (12–60 m), Office Tower (50–120 m), Shopfront (8–20 m, awning/signage), Mixed Use (20–80 m). Per-style facade textures, window grids (70% lit at dusk), roof details.
+- **Street furniture** (from ASSETS registry): Benches, trash bins, street trees, planters, bike racks, newsstands, mailboxes — merged into a single mesh for performance.
+- **Rooftop clutter**: AC units, water towers, antennas, parapets on buildings per style probability.
 - **Roads & sidewalks**: Asphalt texture with aggregate noise and cracks; concrete paver sidewalk texture with stains; dashed yellow center lines, solid white edge lines; crosswalk stripes.
-- **Street lamps**: Poles with arms and emissive bulbs along roads (every 40 m); only the 4 nearest lamps cast real PointLights for warm pools of light (each point light costs per-fragment work on every lit material, so the count is capped).
-- **Traffic**: 25–40 cars across 5 body shapes (sedan, SUV, hatchback, coupe, van) with random colors, clearcoat paint, emissive head/taillights, driving in correct lanes with wheels/lights attached to the body, wrapping at bounds.
-- **Pedestrians**: 30–60 varied figures (adults, children) with varied heights, clothing colors, skin tones, hair, walking bob/sway gait, some with bags.
+- **Street lamps**: Poles with arms and emissive bulbs along roads (every 40 m); only the 4 nearest lamps cast real PointLights for warm pools of light.
+- **Traffic** (7 CAR_TYPES from ASSETS registry): Sedan, SUV, Hatchback, Coupe, Van, Taxi (yellow), Small Truck (commercial). Each with distinct proportions, wheel sizes, color palettes. Lane offsets clamped so cars **never enter our building plot** — verified by `scripts/check-collisions.mjs`.
+- **Pedestrians** (4 PEDESTRIAN_TYPES from ASSETS registry): Adult (business/casual/winter), Child (casual/school), Elderly (casual/walker), Worker (construction/delivery/maintenance with hi-vis vests). Varied heights, clothing, walking gait with bob/sway.
 - **Dusk sky**: Gradient dome (deep blue zenith → purple twilight → warm orange horizon → pale glow), low western sun disk, 6 drifting cloud layers.
-- **Lighting**: Hemisphere (cool sky / warm ground), low directional sun (warm, long shadows, 2048² PCF soft shadow map rendered once — the scene's shadows are static), ambient fill, 4 nearest-lamp point lights, fog tuned to palette, ACES filmic tone mapping.
-- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per shape: body + merged parts), pedestrians (per archetype), street lamps (merged). ~210 draw calls / ~37k triangles at seed 42 (target <900).
-- **Debug hook**: After first frame, `window.__ready = true` and `window.__scene = { seed, buildingCount, carCount, personCount, drawCalls, clearanceM, fov, cameraDistanceToWindow, cameraHeight, camera: { getYaw, getPitch } }`. Also `window.__stats()` for live stats, `window.__carAnimData`, `window.__pedAnimData` for position inspection.
+- **Lighting**: Hemisphere (cool sky / warm ground), low directional sun (warm, long shadows, 2048² PCF soft shadow map rendered once), ambient fill, 4 nearest-lamp point lights, fog tuned to palette, ACES filmic tone mapping.
+- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per CAR_TYPES entry), pedestrians (per PEDESTRIAN_TYPES entry), street lamps (merged), street furniture (merged). ~210 draw calls / ~37k triangles at seed 42 (target <900).
+- **Debug hook**: After first frame, `window.__ready = true` and `window.__scene = { seed, buildingCount, carCount, personCount, drawCalls, clearanceM, fov, cameraDistanceToWindow, cameraHeight, highriseFloor, ourPlot, camera: { getYaw, getPitch }, carPositions, pedPositions, carIntersectsPlot }`. Also `window.__stats()` for live stats, `window.__carAnimData`, `window.__pedAnimData` for position inspection.
+
+## Asset Registry (src/assets.js)
+
+### CAR_TYPES (7)
+| ID | Name | Length | Width | Height | Cabin Ratio | Wheel Radius | Color Palettes |
+|----|------|--------|-------|--------|-------------|--------------|----------------|
+| sedan | Sedan | 4.2–4.8 | 1.7–1.9 | 1.3–1.5 | 0.55 | 0.32 | monochrome, warm, dark, vivid |
+| suv | SUV | 4.5–5.0 | 1.8–2.0 | 1.5–1.8 | 0.60 | 0.37 | monochrome, warm, dark, vivid |
+| hatchback | Hatchback | 3.8–4.3 | 1.6–1.8 | 1.35–1.5 | 0.50 | 0.31 | monochrome, warm, dark, vivid |
+| coupe | Coupe | 4.0–4.6 | 1.7–1.9 | 1.2–1.4 | 0.45 | 0.32 | monochrome, warm, dark, vivid |
+| van | Van | 4.8–5.5 | 1.9–2.1 | 1.8–2.1 | 0.70 | 0.37 | monochrome, warm, dark, vivid |
+| taxi | Taxi | 4.2–4.8 | 1.7–1.9 | 1.3–1.5 | 0.55 | 0.32 | taxi (yellow) |
+| small_truck | Small Truck | 5.0–5.8 | 2.0–2.2 | 2.0–2.4 | 0.40 | 0.40 | commercial |
+
+### PEDESTRIAN_TYPES (4)
+| ID | Name | Height | Body Ratio | Speed | Scale | Variations |
+|----|------|--------|------------|-------|-------|------------|
+| adult | Adult | 1.75 | 0.65 | 0.9–1.5 | 1.0 | business, casual, winter |
+| child | Child | 1.25 | 0.55 | 0.6–1.1 | 0.7 | casual, school |
+| elderly | Elderly | 1.65 | 0.60 | 0.5–0.9 | 0.95 | casual, walker |
+| worker | Worker | 1.80 | 0.62 | 1.0–1.4 | 1.05 | construction, delivery, maintenance |
+
+### BUILDING_STYLES (4)
+| ID | Name | Facade Styles | Height Range | Roof Detail Prob | Tint Hue | Tint Sat |
+|----|------|---------------|--------------|------------------|----------|----------|
+| residential | Residential | 0, 3 | 12–60 | 0.3 | 0–60 | 0.05–0.15 |
+| office_tower | Office Tower | 1, 2 | 50–120 | 0.6 | 190–230 | 0.02–0.10 |
+| shopfront | Shopfront | 0, 3 | 8–20 | 0.2 | 20–80 | 0.10–0.25 |
+| mixed_use | Mixed Use | 0, 1, 3 | 20–80 | 0.4 | 0–360 | 0.05–0.20 |
+
+### STREET_FURNITURE (7)
+Bench, Trash Bin, Street Tree, Planter, Bike Rack, Newsstand, Mailbox — each with distinct geometry built from primitives.
 
 ## Tech Notes
 
@@ -45,3 +83,26 @@ Then open http://localhost:8080 in a browser.
 - **Procedural textures**: Canvas-generated for building facades, roads, sidewalks, lane markings, crosswalks, sky, clouds, sun — no image assets needed.
 - **Animation**: Delta-time loop, `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`, resize handling.
 - **Mouse drag**: PointerEvents on canvas, clamped yaw/pitch, lerp smoothing, idle sway blend-in on release.
+
+## Performance Guardrails (verified)
+
+- ≤ 6 PointLights (4 nearest street lamps + 0 others)
+- NO material with `transmission > 0` (glass uses plain transparent material)
+- `renderer.shadowMap.autoUpdate = false` with one `needsUpdate` (static shadows)
+- Pixel ratio `Math.min(devicePixelRatio, 2)`
+- Merged static geometries + InstancedMesh for all repeated objects
+- Draw calls < ~900 (actual ~210 at seed 42)
+
+## Verification
+
+```bash
+# Syntax check
+node --check src/main.js
+node --check src/assets.js
+
+# Collision proof (cars never enter our building plot)
+node scripts/check-collisions.mjs
+
+# Headless load test (requires Chromium)
+# Uses virtual time budget for fast screenshots
+```

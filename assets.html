@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Window City View — Asset Gallery</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1020; }
+    #canvas { display: block; width: 100%; height: 100%; }
+    #header {
+      position: fixed; top: 10px; left: 12px; color: #fff; z-index: 10;
+      font-family: 'Monaco', 'Menlo', monospace; font-size: 13px;
+      background: rgba(0,0,0,0.45); padding: 8px 12px; border-radius: 6px;
+      text-shadow: 0 1px 2px #000; pointer-events: none;
+    }
+    #header a { color: #8ab4ff; pointer-events: auto; }
+    #header .sub { opacity: 0.75; font-size: 11px; margin-top: 2px; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three.module.min.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="header">
+    Asset Gallery — every ASSETS registry variant, labeled grid with slow turntable.
+    <div class="sub"><a href="index.html">← back to the window view</a> · drag to orbit · all variants from src/assets.js</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { ASSETS, buildCarPreview, buildPedestrianPreview, buildBuildingPreview, buildFurniturePreview, makeLabelSprite } from './src/assets.js';
+
+    const canvas = document.getElementById('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x141828);
+    scene.fog = new THREE.Fog(0x141828, 60, 220);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 500);
+
+    // Lights: 1 hemi + 1 dir + 1 ambient (perf rule: no point lights here)
+    scene.add(new THREE.HemisphereLight(0x8899bb, 0x33291f, 0.9));
+    const sun = new THREE.DirectionalLight(0xfff0dd, 2.0);
+    sun.position.set(40, 60, 30);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
+    sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+    scene.add(sun);
+    scene.add(new THREE.AmbientLight(0x778899, 0.35));
+
+    // Ground
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(400, 400),
+      new THREE.MeshStandardMaterial({ color: 0x232838, roughness: 1 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // ---- Build the labeled grid ----
+    const groups = []; // { group, label, baseY }
+    function addCell(obj, label, x, z, maxH) {
+      const cell = new THREE.Group();
+      obj.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+      cell.add(obj);
+      const lbl = makeLabelSprite(label);
+      lbl.position.set(0, -0.4, 0);
+      cell.add(lbl);
+      cell.position.set(x, 0, z);
+      scene.add(cell);
+      groups.push({ cell, label });
+      return cell;
+    }
+
+    const COLS = 5;
+    const SPACING_X = 12, SPACING_Z = 12;
+    let col = 0, row = 0;
+    function nextPos() {
+      const x = (col - (COLS - 1) / 2) * SPACING_X;
+      const z = row * SPACING_Z;
+      col++;
+      if (col >= COLS) { col = 0; row++; }
+      return [x, z];
+    }
+
+    const carColors = { sedan: 0x3a6ea8, suv: 0x444a52, hatchback: 0xb04a3a, coupe: 0x2a2a30, van: 0xd8d8d0, taxi: 0xffc832, small_truck: 0x5a7a9a };
+    for (const t of ASSETS.CAR_TYPES) {
+      const [x, z] = nextPos();
+      const cell = addCell(buildCarPreview(t, carColors[t.id] ?? 0x8899bb), 'car:' + t.id, x, z);
+      cell.scale.setScalar(1.6);
+    }
+    const pedSpecs = [
+      ['adult', 'business', 0x2a3550], ['adult', 'casual', 0x8a4a3a], ['adult', 'winter', 0x4a4a6a],
+      ['child', 'casual', 0x3a8a5a], ['elderly', 'casual', 0x6a5a4a], ['worker', 'construction', null],
+      ['worker', 'delivery', null], ['adult', 'casual', 0x4a3a7a]
+    ];
+    for (const [tid, variation, cloth] of pedSpecs) {
+      const t = ASSETS.PEDESTRIAN_TYPES.find(p => p.id === tid);
+      const [x, z] = nextPos();
+      const cell = addCell(buildPedestrianPreview(t, variation, cloth), `ped:${tid}/${variation}`, x, z);
+      cell.scale.setScalar(2.2);
+    }
+    for (let i = 0; i < ASSETS.BUILDING_STYLES.length; i++) {
+      const s = ASSETS.BUILDING_STYLES[i];
+      const [x, z] = nextPos();
+      const cell = addCell(buildBuildingPreview(s, i), 'bld:' + s.id, x, z);
+      cell.scale.setScalar(0.13); // normalize tower heights for the grid
+    }
+    for (const f of ASSETS.STREET_FURNITURE) {
+      const [x, z] = nextPos();
+      const cell = addCell(buildFurniturePreview(f), 'prop:' + f.id, x, z);
+      cell.scale.setScalar(2.0);
+    }
+
+    const totalRows = row + (col > 0 ? 1 : 0);
+    const gridCenterZ = (totalRows - 1) * SPACING_Z / 2;
+
+    // ---- Orbit-ish drag + slow turntable ----
+    let targetYaw = 0.0, targetPitch = 0.58;
+    let yaw = targetYaw, pitch = targetPitch;
+    let dragging = false, px = 0, py = 0;
+    let autoSpin = true;
+    canvas.addEventListener('pointerdown', e => { dragging = true; autoSpin = false; px = e.clientX; py = e.clientY; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      targetYaw -= (e.clientX - px) * 0.005;
+      targetPitch = THREE.MathUtils.clamp(targetPitch + (e.clientY - py) * 0.004, 0.05, 1.2);
+      px = e.clientX; py = e.clientY;
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('dblclick', () => { autoSpin = !autoSpin; });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const RADIUS = Math.max(30, totalRows * SPACING_Z * 1.5);
+    function animate(t) {
+      requestAnimationFrame(animate);
+      if (autoSpin && !dragging) targetYaw += 0.0016;
+      yaw += (targetYaw - yaw) * 0.06;
+      pitch += (targetPitch - pitch) * 0.06;
+      camera.position.set(
+        Math.sin(yaw) * Math.cos(pitch) * RADIUS,
+        Math.sin(pitch) * RADIUS + 4,
+        gridCenterZ + Math.cos(yaw) * Math.cos(pitch) * RADIUS
+      );
+      camera.lookAt(0, 3, gridCenterZ);
+      renderer.render(scene, camera);
+      if (window.__gallery) window.__gallery.drawCalls = renderer.info.render.calls;
+    }
+    requestAnimationFrame(animate);
+
+    window.__gallery = { drawCalls: 0, variants: ASSETS.CAR_TYPES.length + pedSpecs.length + ASSETS.BUILDING_STYLES.length + ASSETS.STREET_FURNITURE.length };
+    window.__ready = true;
+    console.log('Asset gallery ready:', window.__gallery.variants, 'variants');
+  </script>
+</body>
+</html>

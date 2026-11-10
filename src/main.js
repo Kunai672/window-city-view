@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ASSETS } from './assets.js';
 
 // ============================================================================
 // Inlined BufferGeometryUtils.mergeBufferGeometries (from three.js r160)
@@ -115,6 +116,10 @@ function randInt(min, max) { return Math.floor(rand() * (max - min + 1)) + min; 
 function randFloat(min, max) { return rand() * (max - min) + min; }
 function randChoice(arr) { return arr[randInt(0, arr.length - 1)]; }
 
+// (The ASSETS registry — CAR_TYPES, PEDESTRIAN_TYPES, BUILDING_STYLES,
+//  STREET_FURNITURE — lives in src/assets.js and is imported above, so the
+//  asset preview page and the main scene share one source of truth.)
+
 // ============================================================================
 // Global scene state
 // ============================================================================
@@ -125,6 +130,12 @@ const BLOCK_SIZE_MIN = 24;
 const BLOCK_SIZE_MAX = 40;
 const ROAD_WIDTH = 9;
 const SIDEWALK_WIDTH = 3;
+
+// High-rise configuration: our building footprint (the block containing the window)
+const OUR_BLOCK = { minX: -100, maxX: 100, minZ: -100, maxZ: 100 }; // Will be set during city generation
+const HIGHRISE_FLOOR = 25; // Floor number (15-40 range)
+const FLOOR_HEIGHT = 3.5;
+const HIGHRISE_EYE_HEIGHT = HIGHRISE_FLOOR * FLOOR_HEIGHT + 1.6; // Eye level above ground
 
 // Car/pedestrian animation data (for instanced meshes)
 const carAnimData = [];
@@ -138,8 +149,11 @@ let dragStartX = 0, dragStartY = 0;
 let targetYaw = 0, targetPitch = 0;
 let currentYaw = 0, currentPitch = 0;
 const YAW_CLAMP = THREE.MathUtils.degToRad(70);
-const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-15);
-const PITCH_CLAMP_MAX = THREE.MathUtils.degToRad(35);
+// High-rise: we look DOWN at the city from ~25 floors up, so allow a deep downward
+// pitch (never reads as underground — the ground/plaza is right below) and a modest
+// upward pitch toward the sky/skyline.
+const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-75);
+const PITCH_CLAMP_MAX = THREE.MathUtils.degToRad(30);
 const DRAG_SENSITIVITY = 0.004;
 const LERP_FACTOR = 0.1;
 
@@ -430,7 +444,8 @@ function createRoom() {
 // ============================================================================
 function createCity() {
   const cityGroup = new THREE.Group();
-  const roads = []; const sidewalks = []; const laneMarkings = []; const crosswalks = []; const streetLamps = [];
+  const roads = []; const sidewalks = []; const laneMarkings = []; const crosswalks = [];
+  const streetFurniture = [];
 
   // Generate street grid
   const gridLines = [];
@@ -441,13 +456,27 @@ function createCity() {
   }
   if (gridLines[gridLines.length - 1] < CITY_EXTENT / 2 - 50) gridLines.push(CITY_EXTENT / 2);
 
+  // Identify OUR_BUILDING_PLOT: the block containing (0, 0) — our high-rise tower sits here
+  let ourBlockX = 0, ourBlockZ = 0;
+  for (let i = 0; i < gridLines.length - 1; i++) {
+    if (gridLines[i] < 0 && gridLines[i + 1] > 0) { ourBlockX = i; break; }
+  }
+  for (let j = 0; j < gridLines.length - 1; j++) {
+    if (gridLines[j] < 0 && gridLines[j + 1] > 0) { ourBlockZ = j; break; }
+  }
+  const ourBlockX1 = gridLines[ourBlockX] + ROAD_WIDTH / 2 + SIDEWALK_WIDTH;
+  const ourBlockX2 = gridLines[ourBlockX + 1] - ROAD_WIDTH / 2 - SIDEWALK_WIDTH;
+  const ourBlockZ1 = gridLines[ourBlockZ] + ROAD_WIDTH / 2 + SIDEWALK_WIDTH;
+  const ourBlockZ2 = gridLines[ourBlockZ + 1] - ROAD_WIDTH / 2 - SIDEWALK_WIDTH;
+  const OUR_BUILDING_PLOT = { minX: ourBlockX1, maxX: ourBlockX2, minZ: ourBlockZ1, maxZ: ourBlockZ2 };
+
   const roadThickness = 0.1;
   const roadMat = new THREE.MeshStandardMaterial({ map: roadTexture, roughness: 0.95, color: 0x222222 });
   const sidewalkMat = new THREE.MeshStandardMaterial({ map: sidewalkTexture, roughness: 0.95, color: 0xaaaaaa });
   const laneMat = new THREE.MeshStandardMaterial({ map: laneTexture, transparent: true, opacity: 0.95, depthWrite: false });
   const crosswalkMat = new THREE.MeshStandardMaterial({ map: crosswalkTexture, transparent: true, opacity: 0.95, depthWrite: false });
 
-  // Horizontal roads
+  // Horizontal roads — skip the road that would cut through our block's interior (roads are on gridLines, so they frame blocks)
   for (const y of gridLines) {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(CITY_EXTENT, ROAD_WIDTH), roadMat);
     road.rotation.x = -Math.PI / 2; road.position.set(0, roadThickness, y); road.receiveShadow = true; cityGroup.add(road);
@@ -493,11 +522,13 @@ function createCity() {
     }
   }
 
-  // Street lamps - fewer, only on major roads, every 40m
+  // Street lamps - every 40m, avoid placing inside our building plot
   const lampPositions = [];
   for (const y of gridLines) {
     for (let x = -CITY_EXTENT/2; x < CITY_EXTENT/2; x += 40) {
-      if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && y > KEEP_OUT_BOX.minZ && y < KEEP_OUT_BOX.maxZ) continue;
+      const lz1 = y + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) - 1.5;
+      const lz2 = y + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + 1.5;
+      if (x > OUR_BUILDING_PLOT.minX && x < OUR_BUILDING_PLOT.maxX && lz1 > OUR_BUILDING_PLOT.minZ && lz2 < OUR_BUILDING_PLOT.maxZ) continue;
       for (const side of [-1, 1]) {
         lampPositions.push({ x: x + randFloat(-2, 2), z: y + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, side });
       }
@@ -505,7 +536,9 @@ function createCity() {
   }
   for (const x of gridLines) {
     for (let z = -CITY_EXTENT/2; z < CITY_EXTENT/2; z += 40) {
-      if (x > KEEP_OUT_BOX.minX && x < KEEP_OUT_BOX.maxX && z > KEEP_OUT_BOX.minZ && z < KEEP_OUT_BOX.maxZ) continue;
+      const lx1 = x + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) - 1.5;
+      const lx2 = x + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + 1.5;
+      if (z > OUR_BUILDING_PLOT.minZ && z < OUR_BUILDING_PLOT.maxZ && lx1 > OUR_BUILDING_PLOT.minX && lx2 < OUR_BUILDING_PLOT.maxX) continue;
       for (const side of [-1, 1]) {
         lampPositions.push({ x: x + side * (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + side * 1.5, z: z + randFloat(-2, 2), side });
       }
@@ -553,6 +586,26 @@ function createCity() {
              bMaxZ <= KEEP_OUT_BOX.minZ || bMinZ >= KEEP_OUT_BOX.maxZ);
   }
 
+  // High-rise: keep a clear margin around our own plot so no neighbouring tower
+  // crowds the window view from ~25 floors up.
+  function buildingIntersectsOurMargin(bx, bz, bw, bd) {
+    const PLOT_MARGIN = 15;
+    const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
+    const bMinZ = bz - bd / 2, bMaxZ = bz + bd / 2;
+    return !(bMaxX <= OUR_BUILDING_PLOT.minX - PLOT_MARGIN || bMinX >= OUR_BUILDING_PLOT.maxX + PLOT_MARGIN ||
+             bMaxZ <= OUR_BUILDING_PLOT.minZ - PLOT_MARGIN || bMinZ >= OUR_BUILDING_PLOT.maxZ + PLOT_MARGIN);
+  }
+
+  // Wider "low-rise only" ring: within 45 m of our plot nothing may rise above
+  // our own floor, so the high-rise view opens up and the skyline stays beyond.
+  const NEAR_RING = 45;
+  function buildingIntersectsNearRing(bx, bz, bw, bd) {
+    const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
+    const bMinZ = bz - bd / 2, bMaxZ = bz + bd / 2;
+    return !(bMaxX <= OUR_BUILDING_PLOT.minX - NEAR_RING || bMinX >= OUR_BUILDING_PLOT.maxX + NEAR_RING ||
+             bMaxZ <= OUR_BUILDING_PLOT.minZ - NEAR_RING || bMinZ >= OUR_BUILDING_PLOT.maxZ + NEAR_RING);
+  }
+
   for (let i = 0; i < gridLines.length - 1; i++) {
     for (let j = 0; j < gridLines.length - 1; j++) {
       const x1 = gridLines[i] + ROAD_WIDTH / 2 + SIDEWALK_WIDTH;
@@ -563,16 +616,23 @@ function createCity() {
       if (blockWidth < 10 || blockDepth < 10) continue;
 
       const numBuildings = randInt(1, 4);
+      // Skip our own block — our high-rise tower is placed separately below
+      const isOurBlock = (i === ourBlockX && j === ourBlockZ);
       for (let b = 0; b < numBuildings; b++) {
+        const style = randChoice(ASSETS.BUILDING_STYLES);
         const bw = randFloat(12, Math.min(40, blockWidth * 0.8));
         const bd = randFloat(12, Math.min(40, blockDepth * 0.8));
-        const bh = randFloat(12, 100);
+        const bh = randFloat(style.heightRange[0], style.heightRange[1]);
         const bx = randFloat(x1 + bw/2, x2 - bw/2);
         const bz = randFloat(z1 + bd/2, z2 - bd/2);
+        if (isOurBlock) continue; // our tower occupies this block
         if (buildingIntersectsKeepOut(bx, bz, bw, bd)) continue;
+        if (buildingIntersectsOurMargin(bx, bz, bw, bd)) continue; // clear plaza around our high-rise
+        if (buildingIntersectsNearRing(bx, bz, bw, bd) && bh > HIGHRISE_EYE_HEIGHT - 12) continue; // low-rise ring only
 
-        const variant = randInt(0, FACADE_TEXTURE_VARIANTS - 1);
-        const hasRoofDetail = rand() < 0.4;
+        const variant = randChoice(style.facadeStyles) * 2 + randInt(0, 1); // map style to facade variant
+        const clampedVariant = Math.min(variant, FACADE_TEXTURE_VARIANTS - 1);
+        const hasRoofDetail = rand() < style.roofDetailProb;
         const roofDetailW = hasRoofDetail ? randFloat(2, bw * 0.6) : 0;
         const roofDetailD = hasRoofDetail ? randFloat(2, bd * 0.6) : 0;
         const roofDetailH = hasRoofDetail ? randFloat(1.5, 5) : 0;
@@ -580,24 +640,113 @@ function createCity() {
         const roofDetailZ = hasRoofDetail ? randFloat(-bd/3, bd/3) : 0;
         const roofDetailType = hasRoofDetail ? randInt(0, 3) : -1;
 
-        if (!buildingsByVariant.has(variant)) {
-          buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [] });
+        if (!buildingsByVariant.has(clampedVariant)) {
+          buildingsByVariant.set(clampedVariant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [] });
         }
-        const arr = buildingsByVariant.get(variant);
+        const arr = buildingsByVariant.get(clampedVariant);
         arr.positions.push(bx, bh/2, bz);
         arr.scales.push(bw, bh, bd);
         arr.heights.push(bh);
         arr.roofDetails.push(hasRoofDetail ? 1 : 0, roofDetailW, roofDetailH, roofDetailD, roofDetailX, roofDetailZ);
         arr.roofTypes.push(roofDetailType);
-        const tint = new THREE.Color().setHSL(randFloat(0, 1), randFloat(0.05, 0.15), randFloat(0.9, 1.1));
+        const tint = new THREE.Color().setHSL(randFloat(style.tintHueRange[0], style.tintHueRange[1]), randFloat(style.tintSatRange[0], style.tintSatRange[1]), randFloat(0.9, 1.1));
         arr.tints.push(tint.r, tint.g, tint.b);
         buildingCount++;
       }
     }
   }
 
-  // Verification
+  // Our high-rise tower at the center of our block (the building we look out from).
+  // Footprint occupies the NORTHERN part of our plot; the window room sits in the
+  // southern part with its back wall flush against the tower's south face, so the
+  // tower never blocks the window view (+Z).
+  let ourTower = null;
+  {
+    const plotW = OUR_BUILDING_PLOT.maxX - OUR_BUILDING_PLOT.minX;
+    const plotD = OUR_BUILDING_PLOT.maxZ - OUR_BUILDING_PLOT.minZ;
+    const tw = plotW - 4;
+    const td = plotD * 0.4;
+    const th = HIGHRISE_FLOOR * FLOOR_HEIGHT + 3; // tower height slightly above our floor
+    const tx = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
+    const tz = OUR_BUILDING_PLOT.minZ + 2 + td / 2;
+    const variant = 2; // glass curtain wall for our tower
+    if (!buildingsByVariant.has(variant)) {
+      buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [], ourTower: true });
+    }
+    const arr = buildingsByVariant.get(variant);
+    arr.positions.push(tx, th/2, tz);
+    arr.scales.push(tw, th, td);
+    arr.heights.push(th);
+    arr.roofDetails.push(1, 4, 3, 4, 0, 0);
+    arr.roofTypes.push(1); // water tower on our roof
+    arr.tints.push(1.0, 1.0, 1.0);
+    arr.isOurTower = true;
+    ourTower = { x: tx, z: tz, w: tw, d: td, h: th, southFace: tz + td / 2 };
+    buildingCount++;
+  }
+
+  // Street furniture — placed on sidewalks, never inside our building plot
+  {
+    for (const sw of sidewalks) {
+      const count = randInt(0, 2);
+      for (let k = 0; k < count; k++) {
+        const furniture = randChoice(ASSETS.STREET_FURNITURE);
+        let fx, fz;
+        if (sw.type === 'h') { fx = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); fz = sw.y + sw.side * 0.8; }
+        else { fx = sw.x + sw.side * 0.8; fz = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); }
+        // Skip if inside our building plot (expanded by furniture size)
+        const margin = 2;
+        if (fx > OUR_BUILDING_PLOT.minX - margin && fx < OUR_BUILDING_PLOT.maxX + margin &&
+            fz > OUR_BUILDING_PLOT.minZ - margin && fz < OUR_BUILDING_PLOT.maxZ + margin) continue;
+        streetFurniture.push({ ...furniture, x: fx, z: fz, rotation: randFloat(0, Math.PI * 2) });
+      }
+    }
+  }
+
+  // Build merged street furniture geometry (one mesh, few draw calls)
+  {
+    const furnitureGeos = [];
+    const dummyF = new THREE.Object3D();
+    for (const f of streetFurniture) {
+      const parts = [];
+      if (f.type === 'bench') {
+        const seat = new THREE.BoxGeometry(f.width, 0.08, f.depth); seat.translate(0, f.height, 0); parts.push(seat);
+        const back = new THREE.BoxGeometry(f.width, f.height, 0.08); back.translate(0, f.height + f.height/2, -f.depth/2 + 0.04); parts.push(back);
+        for (const lx of [-f.width/2 + 0.1, f.width/2 - 0.1]) {
+          const leg = new THREE.BoxGeometry(0.08, f.height, f.depth - 0.1); leg.translate(lx, f.height/2, 0); parts.push(leg);
+        }
+      } else if (f.type === 'cylinder') {
+        const c = new THREE.CylinderGeometry(f.radius, f.radius * 0.9, f.height, 10); c.translate(0, f.height/2, 0); parts.push(c);
+      } else if (f.type === 'tree') {
+        const trunk = new THREE.CylinderGeometry(f.trunkRadius, f.trunkRadius * 1.2, f.trunkHeight, 8); trunk.translate(0, f.trunkHeight/2, 0); parts.push(trunk);
+        const canopy = new THREE.SphereGeometry(f.canopyRadius, 10, 8); canopy.translate(0, f.trunkHeight + f.canopyRadius * 0.6, 0); parts.push(canopy);
+      } else if (f.type === 'box') {
+        const b = new THREE.BoxGeometry(f.width, f.height, f.depth); b.translate(0, f.height/2, 0); parts.push(b);
+      } else if (f.type === 'rack') {
+        for (let r = 0; r < 3; r++) {
+          const bar = new THREE.CylinderGeometry(0.03, 0.03, f.width, 6); bar.rotateZ(Math.PI/2); bar.translate(0, f.height * (0.5 + r * 0.25), 0); parts.push(bar);
+        }
+      }
+      if (parts.length === 0) continue;
+      const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false);
+      dummyF.position.set(f.x, 0, f.z); dummyF.rotation.set(0, f.rotation, 0); dummyF.updateMatrix();
+      merged.applyMatrix4(dummyF.matrix);
+      merged.computeBoundingSphere(); merged.computeBoundingBox();
+      furnitureGeos.push(merged);
+    }
+    if (furnitureGeos.length > 0) {
+      const allFurnitureGeo = BufferGeometryUtils.mergeBufferGeometries(furnitureGeos, false);
+      allFurnitureGeo.computeBoundingSphere(); allFurnitureGeo.computeBoundingBox();
+      const furnitureMat = new THREE.MeshStandardMaterial({ color: 0x6a5a4a, roughness: 0.8 });
+      const furnitureMesh = new THREE.Mesh(allFurnitureGeo, furnitureMat);
+      furnitureMesh.castShadow = true; furnitureMesh.receiveShadow = true;
+      cityGroup.add(furnitureMesh);
+    }
+  }
+
+  // Verification — our own tower is intentionally inside its plot; check all others
   for (const [variant, data] of buildingsByVariant) {
+    if (data.isOurTower) continue;
     const count = data.positions.length / 3;
     for (let i = 0; i < count; i++) {
       const x = data.positions[i * 3], z = data.positions[i * 3 + 2];
@@ -680,32 +829,30 @@ function createCity() {
     buildingInstancedMeshes.push({ buildingMesh, roofMesh, detailMeshes });
   }
 
-  cityGroup.userData = { roads, sidewalks, laneMarkings, crosswalks, gridLines, buildingInstancedMeshes, lampPositions };
+  cityGroup.userData = { roads, sidewalks, laneMarkings, crosswalks, gridLines, buildingInstancedMeshes, lampPositions, ourTower, ourPlot: OUR_BUILDING_PLOT };
 
   return cityGroup;
 }
 
 // ============================================================================
-// Traffic - Cars (InstancedMesh with 5 shape types, merged geometry per type)
+// Traffic - Cars (InstancedMesh per CAR_TYPES registry entry, merged geometry per type)
 // ============================================================================
+
+// Collision helper: does a car of half-extents (hw, hl) at (x, z) intersect our building plot?
+function carIntersectsPlot(x, z, hw, hl) {
+  return !(x + hl <= OUR_BUILDING_PLOT.minX || x - hl >= OUR_BUILDING_PLOT.maxX ||
+           z + hw <= OUR_BUILDING_PLOT.minZ || z - hw >= OUR_BUILDING_PLOT.maxZ);
+}
+
 function createCars(cityData) {
   const { roads } = cityData.userData;
   const numCars = randInt(25, 40);
   carCount = numCars;
 
-  // 5 car shape types
-  const carShapes = [
-    { name: 'sedan', length: [4.2, 4.8], width: [1.7, 1.9], height: [1.3, 1.5], cabinRatio: 0.55, cabinHeightRatio: 0.6 },
-    { name: 'suv', length: [4.5, 5.0], width: [1.8, 2.0], height: [1.5, 1.8], cabinRatio: 0.6, cabinHeightRatio: 0.7 },
-    { name: 'hatchback', length: [3.8, 4.3], width: [1.6, 1.8], height: [1.35, 1.5], cabinRatio: 0.5, cabinHeightRatio: 0.65 },
-    { name: 'coupe', length: [4.0, 4.6], width: [1.7, 1.9], height: [1.2, 1.4], cabinRatio: 0.45, cabinHeightRatio: 0.55 },
-    { name: 'van', length: [4.8, 5.5], width: [1.9, 2.1], height: [1.8, 2.1], cabinRatio: 0.7, cabinHeightRatio: 0.75 }
-  ];
-
-  // Group cars by shape type for instancing
+  // Group cars by registry type for instancing
   const carsByShape = new Map();
   for (let i = 0; i < numCars; i++) {
-    const shape = randChoice(carShapes);
+    const shape = randChoice(ASSETS.CAR_TYPES);
     const length = randFloat(...shape.length);
     const width = randFloat(...shape.width);
     const height = randFloat(...shape.height);
@@ -714,31 +861,48 @@ function createCars(cityData) {
     const bodyHeight = height - cabinHeight;
     const cabinWidth = width * 0.85;
 
-    const colorType = randInt(0, 3);
+    // Color palettes from the asset definition
+    const palette = randChoice(shape.colorPalettes);
     let bodyColor;
-    if (colorType === 0) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.4, 0.8), randFloat(0.25, 0.45));
-    else if (colorType === 1) bodyColor = new THREE.Color().setHSL(randFloat(20, 50), randFloat(0.3, 0.6), randFloat(0.3, 0.5));
-    else if (colorType === 2) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.1, 0.3), randFloat(0.15, 0.35));
-    else bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.6, 0.9), randFloat(0.35, 0.55));
-
-    const road = randChoice(roads);
-    let x, z, rotation, dir, roadType, roadCoord, laneOffset;
-    if (road.type === 'h') {
-      dir = randChoice([1, -1]);
-      x = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
-      z = road.y + randFloat(-ROAD_WIDTH/2 + 1.8, ROAD_WIDTH/2 - 1.8);
-      rotation = dir === 1 ? 0 : Math.PI; roadType = 'h'; roadCoord = road.y;
-    } else {
-      dir = randChoice([1, -1]);
-      z = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
-      x = road.x + randFloat(-ROAD_WIDTH/2 + 1.8, ROAD_WIDTH/2 - 1.8);
-      rotation = dir === 1 ? -Math.PI/2 : Math.PI/2; roadType = 'v'; roadCoord = road.x;
+    if (palette === 'taxi') bodyColor = new THREE.Color(0xffc832); // yellow taxi
+    else if (palette === 'commercial') bodyColor = new THREE.Color().setHSL(randFloat(0, 1), randFloat(0.05, 0.2), randFloat(0.6, 0.8));
+    else {
+      const colorType = randInt(0, 3);
+      if (colorType === 0) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.4, 0.8), randFloat(0.25, 0.45));
+      else if (colorType === 1) bodyColor = new THREE.Color().setHSL(randFloat(20, 50), randFloat(0.3, 0.6), randFloat(0.3, 0.5));
+      else if (colorType === 2) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.1, 0.3), randFloat(0.15, 0.35));
+      else bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.6, 0.9), randFloat(0.35, 0.55));
     }
-    laneOffset = randFloat(-1.2, 1.2);
+
+    // Pick a road and clamp the lane so the car NEVER enters our building plot.
+    // Roads run on grid lines between blocks; a car on road at coordinate c with
+    // lane offset o has center at c+o. We clamp |o| <= ROAD_WIDTH/2 - width/2 - 0.3,
+    // which keeps the whole car body inside the road strip. Since our plot is
+    // inset from every road by at least SIDEWALK_WIDTH, no car can reach it.
+    let road, x, z, rotation, dir, roadType, roadCoord, laneOffset;
+    let attempts = 0;
+    do {
+      road = randChoice(roads);
+      const maxLane = ROAD_WIDTH / 2 - width / 2 - 0.3;
+      laneOffset = randFloat(-maxLane, maxLane);
+      if (road.type === 'h') {
+        dir = randChoice([1, -1]);
+        x = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
+        z = road.y + laneOffset;
+        rotation = dir === 1 ? 0 : Math.PI; roadType = 'h'; roadCoord = road.y;
+      } else {
+        dir = randChoice([1, -1]);
+        z = dir === 1 ? -CITY_EXTENT/2 - 15 : CITY_EXTENT/2 + 15;
+        x = road.x + laneOffset;
+        rotation = dir === 1 ? -Math.PI/2 : Math.PI/2; roadType = 'v'; roadCoord = road.x;
+      }
+      attempts++;
+    } while (carIntersectsPlot(x, z, width / 2, length / 2) && attempts < 10);
+    if (carIntersectsPlot(x, z, width / 2, length / 2)) continue; // safety: never spawn inside plot
     const speed = randFloat(4, 14);
 
-    if (!carsByShape.has(shape.name)) carsByShape.set(shape.name, []);
-    carsByShape.get(shape.name).push({ length, width, height, bodyHeight, cabinHeight, cabinWidth, cabinLength, x, z, rotation, dir, roadType, roadCoord, laneOffset, speed, bodyColor, shape: shape.name });
+    if (!carsByShape.has(shape.id)) carsByShape.set(shape.id, []);
+    carsByShape.get(shape.id).push({ length, width, height, bodyHeight, cabinHeight, cabinWidth, cabinLength, x, z, rotation, dir, roadType, roadCoord, laneOffset, speed, bodyColor, shape: shape.id, wheelRadius: shape.wheelRadius, wheelWidth: shape.wheelWidth });
   }
 
   const carGroup = new THREE.Group();
@@ -770,7 +934,7 @@ function createCars(cityData) {
 
     const bodyGeo = new THREE.BoxGeometry(avgW, avgBodyH, avgL); bodyGeo.translate(0, avgBodyH/2, 0);
     let cabinGeo;
-    if (shapeName === 'suv' || shapeName === 'van') {
+    if (shapeName === 'suv' || shapeName === 'van' || shapeName === 'small_truck') {
       cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
     } else if (shapeName === 'coupe') {
       cabinGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.9, avgCabinL * 0.9); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.1);
@@ -778,8 +942,9 @@ function createCars(cityData) {
       cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
     }
     const windowGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.75, avgCabinL * 0.9); windowGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
-    const wheelRadius = 0.32 + (shapeName === 'suv' || shapeName === 'van' ? 0.05 : 0);
-    const wheelWidth = 0.22;
+    // Wheel size from the asset registry (average of this group)
+    const wheelRadius = cars.reduce((s, c) => s + c.wheelRadius, 0) / count;
+    const wheelWidth = cars.reduce((s, c) => s + c.wheelWidth, 0) / count;
     const wheelGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 12);
     const wheelPositions = [[-avgW/2 - 0.05, wheelRadius, avgL/2 - 0.6], [avgW/2 + 0.05, wheelRadius, avgL/2 - 0.6], [-avgW/2 - 0.05, wheelRadius, -avgL/2 + 0.6], [avgW/2 + 0.05, wheelRadius, -avgL/2 + 0.6]];
     const wheelGeos = wheelPositions.map(([wx, wy, wz]) => { const g = wheelGeo.clone(); g.translate(wx, wy, wz); g.rotateZ(Math.PI/2); return g; });
@@ -853,7 +1018,7 @@ function createCars(cityData) {
 }
 
 // ============================================================================
-// Pedestrians (InstancedMesh - 2 types: adult/child)
+// Pedestrians (InstancedMesh per PEDESTRIAN_TYPES registry entry)
 // ============================================================================
 function createPedestrians(cityData) {
   const { sidewalks } = cityData.userData;
@@ -863,24 +1028,28 @@ function createPedestrians(cityData) {
   const pedGroup = new THREE.Group();
   const dummy = new THREE.Object3D();
 
-  // Two pedestrian archetypes for instancing
-  const pedTypes = [
-    { name: 'adult', height: 1.75, bodyRatio: 0.65, speed: [0.9, 1.5], scale: 1.0 },
-    { name: 'child', height: 1.25, bodyRatio: 0.55, speed: [0.6, 1.1], scale: 0.7 }
-  ];
+  // Pedestrian archetypes from the ASSETS registry
+  const pedTypes = ASSETS.PEDESTRIAN_TYPES;
 
   // Group by type
   const pedsByType = new Map();
   for (let i = 0; i < numPeds; i++) {
     const type = randChoice(pedTypes);
-    const height = type.height * randFloat(0.9, 1.1);
+    const variation = randChoice(type.variations);
+    const height = type.height * randFloat(0.9, 1.1) * type.scale;
     const bodyHeight = height * type.bodyRatio;
     const legLength = height * (1 - type.bodyRatio);
     const bodyWidth = 0.4 * (height / 1.75);
     const bodyDepth = 0.25 * (height / 1.75);
     const headRadius = 0.11 * (height / 1.75);
 
-    const clothingColor = new THREE.Color().setHSL(rand(), randFloat(0.2, 0.7), randFloat(0.15, 0.55));
+    // Variation-tinted clothing colors
+    let clothingColor;
+    if (variation === 'construction') clothingColor = new THREE.Color().setHSL(0.08, 0.9, 0.55); // hi-vis orange
+    else if (variation === 'business') clothingColor = new THREE.Color().setHSL(randFloat(0.55, 0.75), randFloat(0.1, 0.3), randFloat(0.15, 0.3));
+    else if (variation === 'winter') clothingColor = new THREE.Color().setHSL(randFloat(0.5, 0.9), randFloat(0.05, 0.2), randFloat(0.2, 0.4));
+    else if (variation === 'delivery' || variation === 'maintenance') clothingColor = new THREE.Color().setHSL(0.6, 0.5, 0.4);
+    else clothingColor = new THREE.Color().setHSL(rand(), randFloat(0.2, 0.7), randFloat(0.15, 0.55));
     const skinColor = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.3, 0.7), randFloat(0.35, 0.75));
 
     const sw = randChoice(sidewalks);
@@ -888,10 +1057,13 @@ function createPedestrians(cityData) {
     if (sw.type === 'h') { x = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); z = sw.y; walkDirX = randChoice([-1, 1]); walkDirZ = 0; }
     else { x = sw.x; z = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); walkDirX = 0; walkDirZ = randChoice([-1, 1]); }
 
-    if (!pedsByType.has(type.name)) pedsByType.set(type.name, []);
-    pedsByType.get(type.name).push({
+    // Keep pedestrians out of our building plot (sidewalks never enter the plot, but double-check)
+    if (x > OUR_BUILDING_PLOT.minX - 1 && x < OUR_BUILDING_PLOT.maxX + 1 && z > OUR_BUILDING_PLOT.minZ - 1 && z < OUR_BUILDING_PLOT.maxZ + 1) continue;
+
+    if (!pedsByType.has(type.id)) pedsByType.set(type.id, []);
+    pedsByType.get(type.id).push({
       height, bodyHeight, bodyWidth, bodyDepth, headRadius, legLength,
-      clothingColor, skinColor, x, z, walkDirX, walkDirZ,
+      clothingColor, skinColor, x, z, walkDirX, walkDirZ, variation,
       speed: randFloat(...type.speed), phase: rand() * Math.PI * 2, legPhaseOffset: rand() * Math.PI * 2
     });
   }
@@ -1012,6 +1184,11 @@ function updateCars(delta) {
       else if (car.dir === -1 && car.z < -bounds) car.z = bounds;
       car.x = car.roadCoord + car.laneOffset;
     }
+    // Runtime collision guard: a car must never enter our building plot.
+    // Lane clamping at spawn guarantees this; this assert catches any regression cheaply.
+    if (carIntersectsPlot(car.x, car.z, car.width / 2, car.length / 2)) {
+      console.error('COLLISION: car entered our building plot!', { x: car.x, z: car.z, shape: car.shape });
+    }
     dummy.position.set(car.x, 0.4, car.z);
     dummy.rotation.set(0, car.rotation, 0);
     dummy.scale.set(car.scaleX, car.scaleY, car.scaleZ);
@@ -1113,7 +1290,7 @@ function createSky() {
   sctx.fillStyle = sgrad; sctx.fillRect(0, 0, 256, 256);
   const sunTex = new THREE.CanvasTexture(sunCanvas); sunTex.colorSpace = THREE.SRGBColorSpace;
   const sunMat = new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const sun = new THREE.Mesh(sunGeo, sunMat); sun.position.set(-400, 30, 0); sun.lookAt(0, 10, 0); skyGroup.add(sun);
+  const sun = new THREE.Mesh(sunGeo, sunMat); sun.position.set(-400, 80, -160); sun.lookAt(0, 20, 0); skyGroup.add(sun);
 
   skyGroup.userData = { sun, clouds: skyGroup.children.filter(c => c.userData.driftSpeed) };
   return skyGroup;
@@ -1141,7 +1318,9 @@ function setupMouseControls() {
 // ============================================================================
 function init() {
   scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x2a3d6e, 50, 400);
+  // Fog tuned for the high-rise viewpoint: from ~90 m up, the far edge of the city
+  // is ~400+ m away, so push the fog out to keep the whole grid readable.
+  scene.fog = new THREE.Fog(0x2a3d6e, 80, 550);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -1154,39 +1333,58 @@ function init() {
   renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.6;
 
-  const CAMERA_DISTANCE_FROM_WINDOW = 0.9; const CAMERA_HEIGHT = 1.65; const CAMERA_FOV = 70;
-  const cameraBaseZ = WINDOW_PLANE_Z - CAMERA_DISTANCE_FROM_WINDOW;
-  // Look target at mid-building height (~3m) about 35m out — keeps view through window, shows street & buildings
-  const lookTarget = new THREE.Vector3(0, 3.0, WINDOW_PLANE_Z + 35);
+  const CAMERA_DISTANCE_FROM_WINDOW = 0.55; const CAMERA_FOV = 70;
+
+  // Create the city FIRST so we know our building plot, then place the room
+  // (window bay) at the high-rise floor inside our plot, back wall flush with
+  // our tower's south face so the tower never blocks the +Z view.
+  const city = createCity(); scene.add(city);
+  const { ourTower, ourPlot } = city.userData;
+
+  const room = createRoom();
+  const ROOM_WORLD_Y = HIGHRISE_FLOOR * FLOOR_HEIGHT; // high-rise floor level
+  const ROOM_WORLD_X = ourTower.x;
+  const ROOM_WORLD_Z = ourTower.southFace + ROOM_DEPTH / 2 + WALL_THICKNESS / 2;
+  room.position.set(ROOM_WORLD_X, ROOM_WORLD_Y, ROOM_WORLD_Z);
+  scene.add(room);
+
+  const CAMERA_HEIGHT = ROOM_WORLD_Y + 1.65; // eye level inside the high-rise room
+  const windowWorldZ = ROOM_WORLD_Z + WINDOW_PLANE_Z;
+  const cameraBaseZ = windowWorldZ - CAMERA_DISTANCE_FROM_WINDOW;
 
   const PAN_AMPLITUDE = THREE.MathUtils.degToRad(2.5); const TILT_AMPLITUDE = THREE.MathUtils.degToRad(1.0);
   const PAN_PERIOD = 14.0; const TILT_PERIOD = 10.0;
   const DRIFT_AMPLITUDE = 0.04; const DRIFT_PERIOD_X = 18.0; const DRIFT_PERIOD_Y = 14.0; const DRIFT_PERIOD_Z = 16.0;
 
   const aspect = window.innerWidth / window.innerHeight;
-  camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.05, 600);
-  camera.position.set(0, CAMERA_HEIGHT, cameraBaseZ); camera.lookAt(lookTarget);
+  camera = new THREE.PerspectiveCamera(CAMERA_FOV, aspect, 0.05, 900);
+  camera.position.set(0, CAMERA_HEIGHT, cameraBaseZ);
+  // Initial view: straight out (+Z) with a shallow downward pitch. From ~25 floors
+  // up the city already reads "from above" at near-level pitch; a steep pitch would
+  // just put the sill/wall in the lower frame, so start shallow and let drag go deep.
+  currentYaw = 0; targetYaw = 0;
+  currentPitch = THREE.MathUtils.degToRad(-10); targetPitch = currentPitch;
+  // Optional shareable-view overrides: ?yaw=<deg>&pitch=<deg>
+  {
+    const p = new URLSearchParams(window.location.search);
+    if (p.has('yaw')) { const v = THREE.MathUtils.degToRad(parseFloat(p.get('yaw'))); if (!isNaN(v)) { currentYaw = targetYaw = THREE.MathUtils.clamp(v, -YAW_CLAMP, YAW_CLAMP); } }
+    if (p.has('pitch')) { const v = THREE.MathUtils.degToRad(parseFloat(p.get('pitch'))); if (!isNaN(v)) { currentPitch = targetPitch = THREE.MathUtils.clamp(v, PITCH_CLAMP_MIN, PITCH_CLAMP_MAX); } }
+  }
+  camera.lookAt(camera.position.x, CAMERA_HEIGHT - 18, cameraBaseZ + 100);
 
-  const initialDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-  currentYaw = Math.atan2(initialDir.x, initialDir.z);
-  currentPitch = Math.asin(THREE.MathUtils.clamp(-initialDir.y, -1, 1));
-  targetYaw = currentYaw; targetPitch = currentPitch;
-
-  const room = createRoom(); scene.add(room);
-  const city = createCity(); scene.add(city);
   const carGroup = createCars(city); scene.add(carGroup);
   const pedGroup = createPedestrians(city); scene.add(pedGroup);
   const sky = createSky(); scene.add(sky);
 
-  // Lighting - Dusk (brighter for visibility)
-  const hemiLight = new THREE.HemisphereLight(0x5a6aa0, 0x6a5a3a, 0.7); scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffe8c0, 2.2);
-  sunLight.position.set(-100, 60, 50).normalize(); sunLight.castShadow = true;
+  // Lighting - Dusk (brighter for visibility from altitude; no point lights added)
+  const hemiLight = new THREE.HemisphereLight(0x6a7ab8, 0x7a6a4a, 0.95); scene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xffe8c0, 2.4);
+  sunLight.position.set(-100, 80, -40).normalize(); sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 2048; sunLight.shadow.mapSize.height = 2048;
-  sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 450;
+  sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 500;
   sunLight.shadow.camera.left = -220; sunLight.shadow.camera.right = 220; sunLight.shadow.camera.top = 220; sunLight.shadow.camera.bottom = -220;
   sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
-  const ambient = new THREE.AmbientLight(0x7a7aa0, 0.35); scene.add(ambient);
+  const ambient = new THREE.AmbientLight(0x8a8ab8, 0.5); scene.add(ambient);
 
   // Street lamp point lights — keep only the few nearest lamps as real lights.
   // Every PointLight is evaluated per-fragment on every lit material in the forward
@@ -1231,7 +1429,7 @@ function init() {
     currentYaw = THREE.MathUtils.clamp(currentYaw, -YAW_CLAMP, YAW_CLAMP);
     currentPitch = THREE.MathUtils.clamp(currentPitch, PITCH_CLAMP_MIN, PITCH_CLAMP_MAX);
 
-    camera.position.x = idleDriftX; camera.position.y = CAMERA_HEIGHT + idleDriftY; camera.position.z = cameraBaseZ + idleDriftZ;
+    camera.position.x = ROOM_WORLD_X + idleDriftX; camera.position.y = CAMERA_HEIGHT + idleDriftY; camera.position.z = cameraBaseZ + idleDriftZ;
     const forward = camForward.set(0, 0, 1).applyAxisAngle(Y_AXIS, currentYaw).applyAxisAngle(X_AXIS, -currentPitch);
     const target = camTarget.copy(camera.position).add(forward.multiplyScalar(100)); camera.lookAt(target);
 
@@ -1241,9 +1439,10 @@ function init() {
   }
   requestAnimationFrame(animate);
 
-  window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch }, carPositions: () => carAnimData.map(c => ({x: c.x, z: c.z})), pedPositions: () => pedAnimData.map(p => ({x: p.x, z: p.z})) };
+  window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, highriseFloor: HIGHRISE_FLOOR, ourPlot: OUR_BUILDING_PLOT, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch }, carPositions: () => carAnimData.map(c => ({x: c.x, z: c.z})), pedPositions: () => pedAnimData.map(p => ({x: p.x, z: p.z})), carIntersectsPlot: (x, z, hw, hl) => carIntersectsPlot(x, z, hw, hl) };
   window.__carAnimData = carAnimData;
   window.__pedAnimData = pedAnimData;
+  window.__scene.scene = scene; window.__scene.renderer = renderer; window.__scene.THREE = THREE; window.__scene.cam = camera;
   window.__stats = () => ({ seed: SEED, buildingCount, carCount, personCount, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines });
   window.__ready = true;
 

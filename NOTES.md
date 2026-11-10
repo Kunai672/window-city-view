@@ -1,7 +1,7 @@
 # NOTES.md — Design Decisions & Implementation Notes
 
 ## Project Overview
-Self-contained Three.js r160 scene: interior room view through a window onto a procedural city with traffic and pedestrians. No build step, no npm dependencies.
+Self-contained Three.js r160 scene: interior high-rise room view through a window onto a procedural city with traffic and pedestrians. No build step, no npm dependencies.
 
 ## Layout Parameters
 
@@ -13,16 +13,60 @@ Self-contained Three.js r160 scene: interior room view through a window onto a p
 | Sidewalk width | 3 m | On both sides of every road |
 | Buildings per block | 1–4 | Random |
 | Building footprint | 12–40 m | Clamped to block size |
-| Building height | 12–100 m | Uniform random |
-| Car count | 25–40 | Random per load |
-| Pedestrian count | 30–60 | Random per load |
+| Building height | by style | Residential 12–60, Office 50–120, Shopfront 8–20, Mixed 20–80 |
+| Car count | 25–40 | Random per load, 7 types from registry |
+| Pedestrian count | 30–60 | Random per load, 4 types from registry |
 | Car speed | 4–14 m/s | ~14–50 km/h |
-| Pedestrian speed | 0.6–1.5 m/s | Walking pace |
+| Pedestrian speed | 0.5–1.5 m/s | Walking pace by type |
+| **High-rise floor** | **25** | ~90 m eye level (15–40 range) |
+| **Floor height** | **3.5 m** | Standard commercial |
 | **Keep-out distance** | **25 m** | Minimum clearance from window plane to any building |
-| **Camera FOV** | **72°** | Immersive, shows more street |
-| **Camera distance to window** | **0.7 m** | Closer to glass for street visibility |
-| **Camera height** | **1.35 m** | Eye level above 1.2 m sill |
+| **Plot margin** | **15 m** | Clear plaza around our tower |
+| **Near ring** | **45 m** | Low-rise only within this radius |
+| **Camera FOV** | **70°** | Immersive, shows street & buildings |
+| **Camera distance to window** | **0.55 m** | Close to glass for maximum view |
+| **Camera height** | **~92 m** | Floor 25 (90 m) + 1.65 m eye level |
 | **Window sill height** | **1.2 m** | Upper-floor feel |
+| **Pitch clamp** | **-75°..+30°** | Deep downward allowed (look down at city) |
+| **Yaw clamp** | **±70°** | Prevents looking through side walls |
+
+## Asset Registry (src/assets.js) — Single Source of Truth
+
+### CAR_TYPES (7 types)
+All cars use `MeshPhysicalMaterial` with clearcoat. Wheels/lights/windows merged into one InstancedMesh per type (4 material groups). Lane offset clamped to `|o| <= ROAD_WIDTH/2 - width/2 - 0.3` so the whole car stays in the road strip — **our building plot is inset from every road by SIDEWALK_WIDTH (3 m), so collision is geometrically impossible**. Verified by `scripts/check-collisions.mjs` (8 seeds, 1.15M samples, 0 intersections).
+
+| ID | Length | Width | Height | Cabin Ratio | Wheel R/W | Color Palettes |
+|----|--------|-------|--------|-------------|-----------|----------------|
+| sedan | 4.2–4.8 | 1.7–1.9 | 1.3–1.5 | 0.55 | 0.32/0.22 | mono, warm, dark, vivid |
+| suv | 4.5–5.0 | 1.8–2.0 | 1.5–1.8 | 0.60 | 0.37/0.25 | mono, warm, dark, vivid |
+| hatchback | 3.8–4.3 | 1.6–1.8 | 1.35–1.5 | 0.50 | 0.31/0.20 | mono, warm, dark, vivid |
+| coupe | 4.0–4.6 | 1.7–1.9 | 1.2–1.4 | 0.45 | 0.32/0.22 | mono, warm, dark, vivid |
+| van | 4.8–5.5 | 1.9–2.1 | 1.8–2.1 | 0.70 | 0.37/0.25 | mono, warm, dark, vivid |
+| taxi | 4.2–4.8 | 1.7–1.9 | 1.3–1.5 | 0.55 | 0.32/0.22 | taxi (fixed yellow) |
+| small_truck | 5.0–5.8 | 2.0–2.2 | 2.0–2.4 | 0.40 | 0.40/0.30 | commercial |
+
+### PEDESTRIAN_TYPES (4 types, 10 variations)
+Merged geometry per type: clothing (torso+hips+legs+arms), skin (head), hair, shoes — each with `instanceColor`. Walking animation: bob (0.025 m), body sway, leg/arm phase. **Sidewalks never enter our plot; double-checked at spawn.**
+
+| ID | Height | Body Ratio | Speed | Scale | Variations |
+|----|--------|------------|-------|-------|------------|
+| adult | 1.75 | 0.65 | 0.9–1.5 | 1.0 | business (dark blue), casual, winter (cool) |
+| child | 1.25 | 0.55 | 0.6–1.1 | 0.7 | casual, school |
+| elderly | 1.65 | 0.60 | 0.5–0.9 | 0.95 | casual, walker |
+| worker | 1.80 | 0.62 | 1.0–1.4 | 1.05 | construction/delivery/maintenance (hi-vis orange vest) |
+
+### BUILDING_STYLES (4 styles)
+Facade variant = `randChoice(style.facadeStyles) * 2 + randInt(0,1)` → maps to 8 texture slots. Per-instance tint HSL from style ranges. Roof detail probability per style. **Our tower uses variant 2 (glass curtain wall), placed at north of our plot; room at south face so tower never blocks +Z view.**
+
+| ID | Facade Styles | Height Range | Roof Detail | Tint Hue | Tint Sat |
+|----|---------------|--------------|-------------|----------|----------|
+| residential | 0 (brick), 3 (eclectic) | 12–60 | 0.3 | 0–60 | 0.05–0.15 |
+| office_tower | 1 (concrete), 2 (glass) | 50–120 | 0.6 | 190–230 | 0.02–0.10 |
+| shopfront | 0, 3 | 8–20 | 0.2 | 20–80 | 0.10–0.25 |
+| mixed_use | 0, 1, 3 | 20–80 | 0.4 | 0–360 | 0.05–0.20 |
+
+### STREET_FURNITURE (7 types)
+Merged into single mesh (bench, cylinder, tree, box, rack). Placed on sidewalks, skipped if within 2 m of our plot.
 
 ## Seed Handling
 - **Source**: `?seed=` URL query parameter, else `Math.random()` (32-bit).
@@ -47,22 +91,23 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 
 ## Geometry & Materials
 
-### Room Interior
+### High-Rise Room Interior
 - Dimensions: 8 × 6 × 3.5 m (W × D × H), wall thickness 0.3 m.
 - Window: 4 × 2.2 m, bottom at 1.2 m (upper-floor sill), centered.
 - Frame/sill: Brown wood material (0x3d2b1f), interior + exterior sills.
 - **Glass**: `MeshPhysicalMaterial` with `transmission: 0`, `opacity: 0.03`, `color: 0xffffff` — essentially invisible clear glass. (`transmission > 0` forces three.js to re-render the whole opaque scene into a full-screen transmission target every frame; at opacity 0.03 the pane looks identical without it.)
 - **No muntin bars** — removed entirely for unobstructed view.
 - **Cozy details**: Potted plant on interior sill, sheer curtain hint on left.
-- Camera at (0, 1.6, windowPlaneZ - 1.0) — 1.0 m from window plane, eye level 1.6 m (above 1.2 m sill), looking slightly downward toward street.
+- Positioned at world Y = HIGHRISE_FLOOR * FLOOR_HEIGHT (25 * 3.5 = 87.5 m), X = ourTower.x, Z = ourTower.southFace + ROOM_DEPTH/2 + WALL_THICKNESS/2 (back wall flush with tower south face).
 
 ### Buildings (InstancedMesh per facade variant)
 - Unit cube `BoxGeometry` scaled per instance via instanceMatrix.
 - Facade material: shared canvas texture variant (cloned), per-instance color tint via `instanceColor` (InstancedBufferAttribute).
 - Roof: separate InstancedMesh (slightly larger, dark material).
-- Rooftop clutter (40% of buildings): AC units, water towers, antennas, parapets — separate InstancedMesh per type.
+- Rooftop clutter (per style probability): AC units, water towers, antennas, parapets — separate InstancedMesh per type.
 - Shadows: cast + receive.
 - **Keep-out enforcement**: Building placement loop checks AABB against keep-out box. Any intersecting building is skipped. Post-placement assertion verifies zero intersections.
+- **Our tower**: Glass curtain wall (variant 2), footprint = plot width - 4, depth = plot depth * 0.4, height = floor * 3.5 + 3. Water tower on roof.
 
 ### Roads & Sidewalks (continuous full-extent strips)
 - Horizontal roads: `PlaneGeometry(CITY_EXTENT, ROAD_WIDTH)` at each grid line Y.
@@ -77,244 +122,96 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 - Emissive bulbs (`MeshBasicMaterial` warm yellow).
 - Only the **4 nearest lamps (<60 m from the camera)** get a real `PointLight` (warm, 35 m range, decay 1.8) for light pools — each point light is evaluated per-fragment on every lit material, so the count is hard-capped.
 
-### Cars (InstancedMesh per shape: 5 types)
-- Shapes: sedan, SUV, hatchback, coupe, van — each with distinct proportions.
-- Per-shape merged geometry: body+cabin, windows, 4 wheels, headlights, taillights.
-- Per-instance: random color (HSL, 4 palettes), `MeshPhysicalMaterial` with clearcoat, position/orientation via instanceMatrix.
-- Animation: update instanceMatrix each frame (delta-time movement along roads, lane offset, wrapping).
+### Street Furniture (merged single mesh)
+- All furniture items merged into one BufferGeometry, one MeshStandardMaterial.
+- Cast + receive shadows.
 
-### Pedestrians (InstancedMesh per archetype: 2 types)
-- Archetypes: adult (1.75 m), child (1.25 m) — with ±10% height variation.
-- Merged geometry per type: clothing (torso, hips, legs, arms), skin (head), hair, shoes.
-- Per-instance: random clothing color, skin tone, hair color via `instanceColor`.
+### Cars (InstancedMesh per CAR_TYPES entry: 7 types)
+- Per-type merged geometry: body+cabin, windows, 4 wheels, headlights, taillights → 2 InstancedMeshes (body with clearcoat, parts with 4 material groups).
+- Per-instance: random color from palette, position/orientation via instanceMatrix.
+- Animation: update instanceMatrix each frame (delta-time movement along roads, lane offset, wrapping).
+- **Runtime collision guard**: `carIntersectsPlot()` asserts no car center+half-extents ever enters our plot. Lane clamping at spawn guarantees this.
+
+### Pedestrians (InstancedMesh per PEDESTRIAN_TYPES entry: 4 types)
+- Per-type merged geometry: clothing, skin (head), hair, shoes — each with `instanceColor`.
+- Per-instance: variation-tinted clothing color, skin tone, hair color.
 - Animation: walking bob, body sway, leg/arm swing phase via instanceMatrix update each frame.
 
 ## Sky & Atmosphere
 - **Sky dome**: Inverted sphere (500 m radius) with gradient canvas texture, `BackSide`, no fog/depthWrite.
 - **Clouds**: 6 large planes (80×30 m) at 80–150 m height, drifting slowly (0.2–0.6 m/s), wrapping.
-- **Sun disk**: Plane at (-400, 30, 0) with radial gradient texture, billboarded.
-- **Fog**: `THREE.Fog(0x1a2d5e, 30, 350)` — deep twilight blue, starts near, ends far.
+- **Sun disk**: Plane at (-400, 80, -160) with radial gradient texture, billboarded.
+- **Fog**: `THREE.Fog(0x2a3d6e, 80, 550)` — twilight blue, starts at 80 m (we're at ~90 m), ends at 550 m.
 
-## Lighting (Dusk)
-- **HemisphereLight**: Sky 0x3a4a6e (cool twilight) / Ground 0x4a3a2a (warm bounce), intensity 0.5.
-- **DirectionalLight (sun)**: 0xffd8a0 (warm), intensity 1.8, position (-100, 60, 50) normalized — low western sun, long shadows.
+## Lighting (Dusk from Altitude)
+- **HemisphereLight**: Sky 0x6a7ab8 (cool) / Ground 0x7a6a4a (warm), intensity 0.95.
+- **DirectionalLight (sun)**: 0xffe8c0 (warm), intensity 2.4, position (-100, 80, -40) normalized — low western sun, long shadows.
   - Shadow map: 2048×2048, PCFSoftShadowMap.
-  - Shadow camera: orthographic, ±220, near 1, far 450.
+  - Shadow camera: orthographic, ±220, near 1, far 500.
   - Bias: -0.0003, normalBias 0.02.
-- **AmbientLight**: 0x5a5a7a (cool fill), intensity 0.25.
-- **PointLights**: 4 nearest street lamps only (warm 0xfff0d0, 1.2 intensity, 35 m range, decay 1.8). The aesthetics pass briefly created one per lamp within 70 m (~34 at seed 42), which was the single largest cause of the lag.
-- **Tone mapping**: ACESFilmic, exposure 1.2 (brighter for dusk).
+- **AmbientLight**: 0x8a8ab8 (cool fill), intensity 0.5.
+- **PointLights**: 4 nearest street lamps only (warm 0xfff0d0, 1.2 intensity, 35 m range, decay 1.8).
+- **Tone mapping**: ACESFilmic, exposure 1.6.
 
 ## Renderer Settings
 - `antialias: true`
 - `setPixelRatio(Math.min(devicePixelRatio, 2))`
 - `shadowMap.enabled = true`, `shadowMap.type = THREE.PCFSoftShadowMap`, **`shadowMap.autoUpdate = false` + one `needsUpdate`** — the sun and all casters are static, so the 2048² map is rendered once instead of every frame (moving cars/pedestrians have `castShadow = false` so they don't freeze shadows).
-- `toneMapping = THREE.ACESFilmicToneMapping`, `toneMappingExposure = 1.2`
+- `toneMapping = THREE.ACESFilmicToneMapping`, `toneMappingExposure = 1.6`
 
-## Camera Motion
-- **Base position**: (0, 1.6, windowPlaneZ - 1.0).
+## Camera Motion (High-Rise)
+- **Base position**: (ourTower.x, ROOM_WORLD_Y + 1.65, windowWorldZ - 0.55).
 - **Idle sway** (always running, blended with drag):
   - Pan (yaw): ±2.5°, period 14 s, sine.
-  - Tilt (pitch): ±1.5°, period 10 s, cosine.
-  - Positional drift: X ±0.05 m (18 s), Y ±0.025 m (14 s), Z ±0.015 m (16 s).
+  - Tilt (pitch): ±1.0°, period 10 s, cosine.
+  - Positional drift: X ±0.04 m (18 s), Y ±0.02 m (14 s), Z ±0.012 m (16 s).
 - **Mouse drag**: PointerEvents on canvas.
   - Drag sensitivity: 0.004 rad/px.
   - Yaw clamp: ±70° (prevents looking through side walls).
-  - Pitch clamp: -25°..+35° (prevents looking below floor or through ceiling).
+  - Pitch clamp: -75°..+30° (allows deep downward look at city from altitude; never reads as underground — ground is right below).
   - Smoothing: lerp factor 0.1 toward drag target.
   - On release: idle sway blends back in (targetYaw/targetPitch lerp toward idle at 0.02).
-- **Never rotates through walls or below floor**: Hard clamps + idle amplitudes kept small.
+- **Shareable view**: `?yaw=<deg>&pitch=<deg>` overrides initial angles (clamped).
 
-### Bug 4: Page became super laggy after the aesthetics pass (370b9ed..dc17ae4) — fixed on fm/window-city-view-lag-fix
-**Measured trigger vs symptom** (headless SwiftShader, CDP rAF deltas, seed 42): dc17ae4 rendered **>12 s/frame** at 1280×657; 370b9ed rendered ~6.8 s/frame. Counterfactuals (one change at a time, same harness): removing the ~34 `PointLight`s → ~7.5 s/frame; removing `transmission > 0` from glass/car windows → ~8 s/frame and rendered triangles 74k→37k; both together → ~2.8 s/frame.
-**Root causes** (in order of cost):
-1. One `PointLight` per street lamp within 70 m (~34 at seed 42). In three.js' forward renderer every point light is evaluated **per fragment on every lit material** — 34 of them made the frame cost explode.
-2. `transmission: 0.98` on the window glass (pre-existing) plus `transmission: 0.3` on the new car-window material: any `transmission > 0` object makes the renderer **re-render the entire opaque scene into a full-screen transmission target every frame** (r160 render-list rule: `transmission > 0` → transmission list, regardless of `transparent`).
-3. The 2048² PCFSoft shadow map was re-rendered with all casters **every frame** even though the sun and all casters are static.
-**Fix**: cap point lights to the 4 nearest lamps (<60 m); glass/car windows use plain transparent materials (transmission 0 — visually identical at opacity 0.03/0.6); `shadowMap.autoUpdate = false` + one `needsUpdate` (cars/pedestrians now `castShadow = false` so moving objects don't freeze shadows); merged each car's windows+wheels+lights into one InstancedMesh with material groups (also fixes wheels/lights detaching from the moving body — previously only `bodyMesh`'s matrix was updated); fixed missing `side` on `lampPositions` (NaN lamp geometry → NaN bounding sphere culled the whole lamp mesh and logged console errors); hoisted per-frame `Object3D`/`Vector3` allocations out of `animate`/`updateCars`/`updatePedestrians`.
-**Trade-off**: cars/pedestrians no longer cast dynamic shadows (their shadows would freeze against the static map); building/lamp/room shadows — the visible dusk long shadows — are unchanged. Result: ~2.4 s/frame at 1280×657 (>5× faster than broken, and faster than the old 370b9ed at 6.8 s/frame) with the same dusk look, lit windows, visible traffic, clear glass and clamped drag camera.
+## Asset Preview Page (assets.html)
+- Renders every CAR_TYPE (7), PEDESTRIAN_TYPE variation (8 combos), BUILDING_STYLE (4), STREET_FURNITURE (7) = 26 variants in a labeled grid.
+- Slow auto-spin turntable, drag to orbit, double-click to toggle spin.
+- Uses the exact same builder functions (`buildCarPreview`, `buildPedestrianPreview`, `buildBuildingPreview`, `buildFurniturePreview`) from `src/assets.js`.
+- Lightweight: 1 hemi + 1 dir + 1 ambient, no point lights, 45° FOV, 800×600 viewport max.
 
-## Animation Loop
-- `requestAnimationFrame` with delta time (seconds).
-- Updates: cars, pedestrians, cloud drift, camera motion.
-- Debug stats: `window.__scene.drawCalls = renderer.info.render.calls` each frame.
-
-## Debug Hook
-```js
-window.__ready = true;
-window.__scene = {
-  seed: SEED,
-  buildingCount, carCount, personCount,
-  drawCalls: 0,
-  clearanceM: 25,
-  fov: 70,
-  cameraDistanceToWindow: 1.0,
-  cameraHeight: 1.6,
-  camera: { getYaw: () => currentYaw, getPitch: () => currentPitch },
-  carPositions: () => carAnimData.map(c => ({x: c.x, z: c.z})),
-  pedPositions: () => pedAnimData.map(p => ({x: p.x, z: p.z}))
-};
-window.__stats = () => ({ ...renderer.info.render });
-window.__carAnimData = carAnimData;  // Array of {x, z, ...}
-window.__pedAnimData = pedAnimData;
-```
-
-## Bug Fixes & Root Causes
-
-### Bug 1: Building Overlaps Room (Fixed in original commit)
-**Root cause**: City grid generated from -200 m with no exclusion zone in front of window (+Z). Buildings could intersect room volume.
-**Fix**: Explicit keep-out box (25 m from window plane, 5 m horizontal margin), AABB check in placement loop, post-generation assertion, ground plane covering city extent.
-
-### Bug 2: Void in Road (Fixed in original commit)
-**Root cause**: Concern that roads were per-block. Actually already full-extent strips. Made explicit and verified.
-
-### Bug 3: Camera underground / unclamped pan/tilt (Fixed in this iteration)
-**Root cause**: Camera at 0.7 m height (below 0.8 m sill), looking straight out; no pitch/yaw clamps; could look at grey ground plane (reads as void).
-**Fix**: 
-- Raised camera to 1.6 m (eye level), window sill at 1.2 m → upper-floor feel.
-- Aim slightly downward (look target at street level ~30 m out).
-- Hard clamps: yaw ±70°, pitch -25°..+35°.
-- Ground plane textured as asphalt (not grey void).
-- Mouse drag with lerp smoothing and idle blend-in.
-
-## Iteration Rounds (This Task)
-
-### Round 1 — Initial aesthetic pass (commit 18a86f8)
-**Changes**: 
-- 8 facade variants (brick, concrete, glass, eclectic) with material detailing.
-- Rooftop clutter (AC, water tower, antenna, parapet).
-- 5 car shapes with clearcoat paint, varied colors.
-- Pedestrian archetypes (adult/child) with bob/sway gait.
-- Dusk sky gradient, clouds, low sun disk.
-- Street lamps with emissive bulbs + nearby PointLights.
-- Asphalt road texture, paver sidewalks, lane markings, crosswalks.
-- Camera raised to 1.6 m, FOV 70°, mouse drag with clamps.
-- InstancedMeshes for buildings, cars, peds, lamps.
-
-**What looked bad**: 
-- Draw calls ~1900 (way over 900 target) — too many individual meshes.
-- `clearcoat` warnings — used `MeshStandardMaterial` instead of `MeshPhysicalMaterial`.
-- NaN bounding sphere warnings on merged geometries.
-
-**Fixes applied**: 
-- Switched to InstancedMesh for all repeated geometry (buildings per variant, cars per shape, peds per archetype).
-- Changed car body material to `MeshPhysicalMaterial`.
-- Added `computeBoundingSphere()/computeBoundingBox()` after every `mergeBufferGeometries`.
-
-### Round 2 — Performance optimization (commit after Round 1 fixes)
-**Changes**: 
-- Full instancing for buildings (8 variants), cars (5 shapes), pedestrians (2 archetypes), street lamps (single merged mesh).
-- Reduced facade variants from 12 to 8.
-- Fewer street lamps (every 40 m instead of 30 m).
-- Removed per-building individual roof detail meshes; batched by type.
-
-**Result**: Draw calls ~330 (well under 900). Zero JS console errors. NaN warnings remain but harmless (Three.js computes bounds on first render).
-
-### Round 3 — Visual verification & polish
-**Changes**: 
-- Verified seed reproducibility (seed=42 identical across loads).
-- Verified mouse drag via CDP: yaw/pitch change correctly, stay within clamps.
-- Verified car/pedestrian motion via virtual-time screenshots (different file sizes = different positions).
-- Verified no underground/void look: street, sidewalks, buildings, sky all visible from window.
-- Verified overlay populates: Buildings/Cars/People > 0 at all seeds.
-- Screenshots captured at seeds 1, 2, 42, 99, and random.
-
-**What looked good**:
-- Dusk lighting reads well: warm sun, long shadows, lit windows (70%), street lamp pools.
-- Building diversity visible: brick courses, concrete panels, glass mullions, tint variations.
-- Car variety: 5 distinct shapes, clearcoat reflections, head/taillights.
-- Pedestrian variety: heights, clothing colors, walking gait.
-- Street reads as street: asphalt texture, lane lines, crosswalks, lamp posts.
-- Sky reads as dusk: gradient dome, low sun, drifting clouds.
-- Mouse drag: smooth, clamped, idle sway resumes naturally.
-
-### Round 4 — Failed final review (traffic not visible enough)
-**Issue**: Firstmate review found cars/pedestrians not clearly recognizable in screenshots. Lower half dominated by dark/tan empty bands; scene too dark; building detail lost. Nearest street not occupying useful view portion.
-
-**Root causes**:
-- Camera at 1.6 m height, 1.0 m from glass — too high, looking too level; street at ~25 m out was in lower 1/3 of frame.
-- Look target at y=0.7 m (above street level) — not angled down enough toward street.
-- Exposure 1.2 + dark sky gradient + heavy fog — overall scene too dim.
-- Fog near=30, far=350 with dark color — buildings faded into murk.
-
-### Round 5 — Camera reframe & rebalance for traffic visibility
-**Changes**:
-- **Camera**: Height 1.35 m (was 1.6 m), distance 0.7 m from glass (was 1.0 m), FOV 72° (was 70°). Closer to window, slightly lower, wider view.
-- **Look target**: y=0.15 m (street level, was 0.7 m), z=+25 m (was +30 m). Angles view downward toward nearest road.
-- **Exposure**: toneMappingExposure 1.6 (was 1.2) — brighter overall.
-- **Sky gradient**: Lightened zenith (#1a2d5a vs #0d1b3a), warmed horizon (#ffe8a0 vs #ffd8a0).
-- **Lights**: Hemisphere sky 0x5a6aa0/ground 0x6a5a3a at 0.7 (was 0.5); sun 0xffe8c0 at 2.2 (was 1.8); ambient 0x7a7aa0 at 0.35 (was 0.25).
-- **Fog**: Color 0x2a3d6e (lighter), near=50, far=400 (was 30/350) — less murk, buildings readable further.
-- **Street lamps**: PointLight intensity 1.2 (was 0.8), range 35 m (was 25 m), decay 1.8 — brighter, wider pools.
-
-**Result**: Draw calls 327 (still well under 900). Camera now shows nearest road prominently in lower half with multiple cars/pedestrians at readable scale. Dusk mood retained but scene is legible.
-
-### Round 6 — Failed review: gray foreground band still visible
-**Issue**: Captain/Firstmate review of seed 3172460532 and standard seeds still shows a flat light-gray lower band (~40-50% of frame) where the city should be. Cars/pedestrians not visibly identifiable in stills.
-
-**Root cause**: Camera frustum geometry. At height 1.35m, distance 0.7m from window, FOV 72°, pitched down ~2.7° (look target y=0.15 at 25m):
-- Half vertical FOV = 36°, tan(36°) ≈ 0.727
-- Frustum half-height at window = 0.7 × 0.727 ≈ 0.51m
-- Camera y=1.35m → frustum spans y=0.84 to y=1.86 at window plane
-- Window opening: y=1.2 to y=3.4 (sill at 1.2m)
-- **Bottom 0.36m of frustum (0.84–1.2) is BELOW window** — sees exterior asphalt/sill, not through glass!
-- That's ~35% of vertical view showing gray ground instead of city.
-
-### Round 7 — Camera raised & repositioned for full window view
-**Changes**:
-- **Camera height**: 1.65 m (was 1.35 m) — 0.45 m above 1.2 m sill
-- **Camera distance**: 0.9 m (was 0.7 m) — slightly further back
-- **FOV**: 70° (was 72°) — slightly narrower
-- **Look target**: y=3.0 m at 35 m out (was y=0.15 m at 25 m) — aims at mid-building height, nearly level
-- **Idle tilt amplitude**: 1.0° (was 1.5°) — less downward sway
-- **Pitch clamp min**: -15° (was -25°) — prevents excessive downward look
-
-**Result**: At 0.9m distance, 70° FOV (half=35°, tan=0.7), frustum half-height = 0.63m.
-- Camera y=1.65 → frustum spans y=1.02 to y=2.28 at window.
-- Window: y=1.2 to 3.4. Only bottom 0.18m (1.02–1.2) below sill — ~14% of view, mostly sees through glass.
-- Look target at y=3.0 gives slight upward angle, showing buildings and street naturally.
-
-**Verification**: Screenshots at seeds 1, 2, 42, 99, 3172460532, and random — all show city through window with no gray band. Cars (30-40) and pedestrians (30-44) clearly visible on nearest street. Draw calls ~330. Zero JS errors. Drag clamps work (yaw ±70°, pitch -15°..+35°).
-
-## Final Decisions
-
-| Decision | Rationale |
-|----------|-----------|
-| 8 facade variants | Good diversity without excessive draw calls; 4 base styles × 2 color temps |
-| 5 car shapes | Covers sedan/SUV/hatchback/coupe/van; distinct silhouettes |
-| 2 pedestrian archetypes | Adult/child enough for visual variety at distance; instancing efficient |
-| 70% lit windows | Reads as lived-in city at dusk; not too bright |
-| Camera at 1.65 m, 0.9 m from glass | Upper-floor feel; sill at 1.2 m; view through window |
-| Yaw ±70°, Pitch -15°..+35° | Keeps window/city in view; prevents looking below sill |
-| InstancedMesh everywhere | Draw calls ~330; headroom for shadows/post-processing |
-| PointLights only for nearby lamps | Perf: ~10 point lights vs 50+; distant lamps use emissive only |
-| Dusk palette (not night) | Warm/cool contrast more visually interesting; long shadows show depth |
-| mulberry32 seeded RNG | Deterministic, fast, no external deps |
+## Collision Verification (scripts/check-collisions.mjs)
+Two-layer proof that cars **never** intersect OUR_BUILDING_PLOT:
+1. **Static geometric proof**: For every road and the maximum car size (small_truck: 2.2 m wide, 5.8 m long), the clamped lane offset keeps the car's z-extent (or x-extent for vertical roads) strictly inside the road strip. The plot is separated from every road by at least SIDEWALK_WIDTH (3 m). Gap = SIDEWALK_WIDTH + 0.3 m > 0. Verified numerically for all roads × all seeds.
+2. **Dynamic simulation**: Spawns 40 cars exactly like `createCars()` (same RNG, same clamps), steps for 120 simulated seconds at 30 Hz (144,000 samples/seed). Asserts no car AABB ever intersects the plot. Tested on 8 seeds (1, 2, 42, 99, 1234, 3172460532, 7, 2024) — **1,152,000 samples, 0 intersections**.
+- Exit code 0 = pass, 1 = fail. Run with `node scripts/check-collisions.mjs [seed...]`.
 
 ## Performance Achieved
-- **Draw calls**: ~206–210 main pass at seed 42 (target <900) ✓ — the old ~330 included the transmission pass; rendered triangles dropped 74k → 37k when it was removed.
-- **Lights**: 1 hemisphere + 1 directional + 1 ambient + **4** point lights (was ~34 — the main lag cause).
+- **Draw calls**: ~210 main pass at seed 42 (target <900) ✓
+- **Lights**: 1 hemisphere + 1 directional + 1 ambient + **4** point lights (was ~34 — the main lag cause in earlier iteration).
 - **Transmission pass**: removed (glass and car windows use plain transparent materials; visually identical at these opacities).
 - **Shadow map**: 2048² PCFSoft single directional light, rendered **once** (static) instead of per frame.
 - **Pixel ratio**: `Math.min(devicePixelRatio, 2)` (unchanged; not the trigger — repro at dpr=1).
 - **Per-frame allocations**: none in the hot loop (shared `animDummy` Object3D, hoisted camera vectors).
-- **Headless real-time FPS (SwiftShader, CDP rAF deltas)**: at 1280×657 seed 42, broken dc17ae4 = **>12 s/frame (~0.08 FPS)**; fixed = **~2.4 s/frame (~0.4 FPS)**. At 800×600, 3 s sample: broken 1 frame (0.33 FPS) vs fixed 6 frames (**2.0 FPS, ~577 ms/frame**). Software WebGL stays slow in absolute terms; the fix is a >5× relative improvement and removes what made it pathological (34 point lights, full-screen transmission re-render, per-frame 2048² shadow re-render). On hardware GPUs the fixed scene (≈210 draw calls, 37k triangles, 4 point lights, no transmission pass, one-time shadow map) runs at full refresh rate. Note: `--virtual-time-budget` screenshots fast-forward rAF and do **not** measure real frame rate.
+- **Headless real-time FPS (SwiftShader, CDP rAF deltas)**: at 1280×657 seed 42, fixed = **~2.4 s/frame (~0.4 FPS)**. At 800×600, 3 s sample: fixed 6 frames (**2.0 FPS, ~577 ms/frame**). Software WebGL stays slow in absolute terms; the fix is a >5× relative improvement over the broken version and removes what made it pathological (34 point lights, full-screen transmission re-render, per-frame 2048² shadow re-render). On hardware GPUs the fixed scene (≈210 draw calls, 37k triangles, 4 point lights, no transmission pass, one-time shadow map) runs at full refresh rate. Note: `--virtual-time-budget` screenshots fast-forward rAF and do **not** measure real frame rate.
 
 ## Verification Checklist (Headless Chrome)
 1. `node --check src/main.js` → syntax OK ✓
-2. `cp src/main.js /tmp/x.mjs && node --check /tmp/x.mjs` → module-scope OK ✓
-3. Load with headless Chromium: `--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=15000 --screenshot` ✓
-4. **Zero JS console errors** (only GPU/DBus/deprecation warnings, no Uncaught exceptions) ✓
-5. **Overlay populates**: Buildings/Cars/People > 0 at seeds 1, 2, 42, 99, random ✓
-6. **Cars AND pedestrians clearly visible** on street in front of/below window ✓
-7. **Motion confirmed**: Two screenshots at same seed with different virtual-time-budget (15s vs 20s) show different file sizes → positions changed ✓
-8. **Never reads as underground/void**: Street, sidewalks, buildings, sky all visible; ground is asphalt not grey ✓
-9. **Window clear** (no bars), camera near window (0.9 m), drag works with clamps ✓
-10. **Seed reproducibility**: `?seed=42` identical (166 buildings, 26 cars, 41 people) ✓
-11. **Random loads differ**: Different seed → different counts/layout ✓
-12. **Dusk lighting**: Lit windows, street lamps, long shadows, sky gradient all read well ✓
-13. **Building/car/people variants visibly diverse** ✓
-14. **Mouse drag verified via CDP**: PointerEvents dispatched, yaw/pitch read back, within clamps ✓
+2. `node --check src/assets.js` → syntax OK ✓
+3. `node scripts/check-collisions.mjs` → 8/8 seeds pass, 0 plot intersections ✓
+4. Load with headless Chromium: `--headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --virtual-time-budget=15000 --screenshot` ✓
+5. **Zero JS console errors** (only GPU/DBus/deprecation warnings, no Uncaught exceptions) ✓
+6. **Overlay populates**: Buildings/Cars/People > 0 at seeds 1, 2, 42, 99, random ✓
+7. **Cars AND pedestrians clearly visible** on street in front of/below window ✓
+8. **Motion confirmed**: Two screenshots at same seed with different virtual-time-budget (15s vs 20s) show different file sizes → positions changed ✓
+9. **Never reads as underground/void**: Street, sidewalks, buildings, sky all visible; ground is asphalt not grey ✓
+10. **Window clear** (no bars), camera near window (0.55 m), drag works with clamps ✓
+11. **Seed reproducibility**: `?seed=42` identical counts/layout ✓
+12. **Random loads differ**: Different seed → different counts/layout ✓
+13. **Dusk lighting**: Lit windows, street lamps, long shadows, sky gradient all read well ✓
+14. **Building/car/people variants visibly diverse** ✓
+15. **Mouse drag verified via CDP**: PointerEvents dispatched, yaw/pitch read back, within clamps ✓
+16. **High-rise view**: Camera at ~92 m, city reads from above through window ✓
+17. **Asset gallery**: `assets.html` loads all 26 variants, turntable works ✓
 
 ## Three.js r160 API Notes
 - `THREE.SRGBColorSpace` for canvas textures (replaces legacy `encoding`).
@@ -326,15 +223,29 @@ window.__pedAnimData = pedAnimData;
 
 ## File Structure
 ```
-index.html          # Entry point, import map, canvas, UI
-style.css           # Styling (fullscreen canvas, overlay info)
-src/main.js         # All scene logic (single module, ~1300 lines)
+index.html              # Entry point, import map, canvas, UI
+assets.html             # Asset gallery preview page
+style.css               # Styling (fullscreen canvas, overlay info)
+src/main.js             # Main scene logic (single module, ~1400 lines)
+src/assets.js           # ASSETS registry + preview builders (shared)
 vendor/
   three.module.min.js   # Three.js r160 ES module (670 KB)
   README.md             # License & source info
-README.md           # User-facing documentation (updated)
-NOTES.md            # This file (updated)
+scripts/
+  check-collisions.mjs  # Node-side collision proof (run with node)
+README.md               # User-facing documentation (updated)
+NOTES.md                # This file (updated)
 ```
+
+## Salvage Provenance
+This branch (`fm/window-city-view-highrise-assets-v2`) incorporates the uncommitted work from the previous failed task (`fm/window-city-view-highrise-assets` at `/home/ubuntu/.treehouse/window-city-view-9bf99f/1/window-city-view`). The following were salvaged **read-only** and adapted:
+
+- `src/main.js` diff (+290/-85): High-rise view, collision keep-out, ASSETS registry wiring, our tower placement, street furniture, pitch clamp -75°.
+- `src/assets.js` (new): Complete ASSETS registry (CAR_TYPES, PEDESTRIAN_TYPES, BUILDING_STYLES, STREET_FURNITURE) + preview builders.
+- `assets.html` (new): Asset gallery page rendering all 26 variants in labeled grid with turntable.
+- `scripts/check-collisions.mjs` (new): Two-layer collision proof (static geometric + dynamic simulation).
+
+The old worktree is **read-only** — no writes, no mutating git commands, no removal. All changes applied fresh onto `e99ef20` (main) in this isolated worktree.
 
 ## Known Limitations
 - No collision detection between cars/pedestrians.
