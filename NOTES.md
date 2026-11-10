@@ -14,19 +14,20 @@ Self-contained Three.js r160 scene: interior high-rise room view through a windo
 | Buildings per block | 1–4 | Random |
 | Building footprint | 12–40 m | Clamped to block size |
 | Building height | by style | Residential 12–60, Office 50–120, Shopfront 8–20, Mixed 20–80 |
-| Car count | 25–40 | Random per load, 7 types from registry |
-| Pedestrian count | 30–60 | Random per load, 4 types from registry |
+| Car count | 40–52 | Random per load, all 7 registry types guaranteed on a visible road |
+| Pedestrian count | 48–64 | Random per load, all 4 registry types guaranteed on a visible sidewalk |
 | Car speed | 4–14 m/s | ~14–50 km/h |
 | Pedestrian speed | 0.5–1.5 m/s | Walking pace by type |
-| **High-rise floor** | **25** | ~90 m eye level (15–40 range) |
-| **Floor height** | **3.5 m** | Standard commercial |
+| **High-rise floor** | **25** | 91.65 m eye level (15–40 range) |
+| **Floor height** | **3.6 m** | 25 × 3.6 m + 1.65 m eye level |
 | **Keep-out distance** | **25 m** | Minimum clearance from window plane to any building |
 | **Plot margin** | **15 m** | Clear plaza around our tower |
-| **Near ring** | **45 m** | Low-rise only within this radius |
+| **Near ring** | **85 m** | Foreground buildings capped at ~53.65 m so the grid reads from above |
+| **Resting pitch** | **−27°** | Horizon above window centre; idle sway stays centred on this pitch |
 | **Camera FOV** | **70°** | Immersive, shows street & buildings |
 | **Camera distance to window** | **0.55 m** | Close to glass for maximum view |
-| **Camera height** | **~92 m** | Floor 25 (90 m) + 1.65 m eye level |
-| **Window sill height** | **1.2 m** | Upper-floor feel |
+| **Camera height** | **91.65 m** | Floor 25 (90 m) + 1.65 m eye level |
+| **Window size** | **4 × 2.55 m** | Bottom at 0.75 m (upper-floor sill) |
 | **Pitch clamp** | **-75°..+30°** | Deep downward allowed (look down at city) |
 | **Yaw clamp** | **±70°** | Prevents looking through side walls |
 
@@ -93,12 +94,12 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 
 ### High-Rise Room Interior
 - Dimensions: 8 × 6 × 3.5 m (W × D × H), wall thickness 0.3 m.
-- Window: 4 × 2.2 m, bottom at 1.2 m (upper-floor sill), centered.
-- Frame/sill: Brown wood material (0x3d2b1f), interior + exterior sills.
-- **Glass**: `MeshPhysicalMaterial` with `transmission: 0`, `opacity: 0.03`, `color: 0xffffff` — essentially invisible clear glass. (`transmission > 0` forces three.js to re-render the whole opaque scene into a full-screen transmission target every frame; at opacity 0.03 the pane looks identical without it.)
+- Window: 4 × 2.55 m, bottom at 0.75 m (upper-floor sill), centered.
+- Frame/sill: Brown wood material (0x3d2b1f), interior + exterior sills. Exterior sill back face is offset 0.08 m beyond the bottom frame front face (no coplanar z-fighting); glass sits 0.03 m outside the frame and uses `depthWrite: false`.
+- **Glass**: `MeshPhysicalMaterial` with `transmission: 0`, `opacity: 0.03`, `color: 0xffffff`, `depthWrite: false` — essentially invisible clear glass. (`transmission > 0` forces three.js to re-render the whole opaque scene into a full-screen transmission target every frame; at opacity 0.03 the pane looks identical without it.)
 - **No muntin bars** — removed entirely for unobstructed view.
 - **Cozy details**: Potted plant on interior sill, sheer curtain hint on left.
-- Positioned at world Y = HIGHRISE_FLOOR * FLOOR_HEIGHT (25 * 3.5 = 87.5 m), X = ourTower.x, Z = ourTower.southFace + ROOM_DEPTH/2 + WALL_THICKNESS/2 (back wall flush with tower south face).
+- Positioned at world Y = HIGHRISE_FLOOR * FLOOR_HEIGHT (25 * 3.6 = 90 m), X = ourTower.x, Z = ourTower.southFace + ROOM_DEPTH/2 + WALL_THICKNESS/2 (back wall flush with tower south face).
 
 ### Buildings (InstancedMesh per facade variant)
 - Unit cube `BoxGeometry` scaled per instance via instanceMatrix.
@@ -107,7 +108,7 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 - Rooftop clutter (per style probability): AC units, water towers, antennas, parapets — separate InstancedMesh per type.
 - Shadows: cast + receive.
 - **Keep-out enforcement**: Building placement loop checks AABB against keep-out box. Any intersecting building is skipped. Post-placement assertion verifies zero intersections.
-- **Our tower**: Glass curtain wall (variant 2), footprint = plot width - 4, depth = plot depth * 0.4, height = floor * 3.5 + 3. Water tower on roof.
+- **Our tower**: Glass curtain wall (variant 2), footprint = plot width - 4, depth = plot depth * 0.4, height = floor * 3.6 + room height + 2. Water tower on roof.
 
 ### Roads & Sidewalks (continuous full-extent strips)
 - Horizontal roads: `PlaneGeometry(CITY_EXTENT, ROAD_WIDTH)` at each grid line Y.
@@ -173,7 +174,8 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
   - On release: idle sway blends back in (targetYaw/targetPitch lerp toward idle at 0.02).
 - **Shareable view**: `?yaw=<deg>&pitch=<deg>` overrides initial angles (clamped).
 
-## Asset Preview Page (assets.html)
+## Asset Preview Page (/assets → assets.html)
+- `/assets` serves `assets/index.html`, which redirects to `../assets.html`; `/assets.html` is the canonical gallery. Verified over HTTP: `/assets` ends at `/assets.html`, `window.__gallery.variants = 26`, zero console errors.
 - Renders every CAR_TYPE (7), PEDESTRIAN_TYPE variation (8 combos), BUILDING_STYLE (4), STREET_FURNITURE (7) = 26 variants in a labeled grid.
 - Slow auto-spin turntable, drag to orbit, double-click to toggle spin.
 - Uses the exact same builder functions (`buildCarPreview`, `buildPedestrianPreview`, `buildBuildingPreview`, `buildFurniturePreview`) from `src/assets.js`.
@@ -185,14 +187,15 @@ Two-layer proof that cars **never** intersect OUR_BUILDING_PLOT:
 2. **Dynamic simulation**: Spawns 40 cars exactly like `createCars()` (same RNG, same clamps), steps for 120 simulated seconds at 30 Hz (144,000 samples/seed). Asserts no car AABB ever intersects the plot. Tested on 8 seeds (1, 2, 42, 99, 1234, 3172460532, 7, 2024) — **1,152,000 samples, 0 intersections**.
 - Exit code 0 = pass, 1 = fail. Run with `node scripts/check-collisions.mjs [seed...]`.
 
-## Performance Achieved
-- **Draw calls**: ~210 main pass at seed 42 (target <900) ✓
+## Performance Achieved (seed 3515738788, 800×600 headless)
+- **Draw calls**: 204 in the final `renderer.info` read (target <900) ✓; **triangles**: 54,850.
+- **Scene counts at seed 3515738788**: 122 buildings, 43 cars, 63 pedestrians; `assetCounts` and the instanced animation arrays both show every registry key > 0 (cars 6/7/4/7/9/5/5, pedestrians 12/13/14/24, building styles 31/30/30/30, furniture 3/2/7/8/5/5/4).
 - **Lights**: 1 hemisphere + 1 directional + 1 ambient + **4** point lights (was ~34 — the main lag cause in earlier iteration).
 - **Transmission pass**: removed (glass and car windows use plain transparent materials; visually identical at these opacities).
 - **Shadow map**: 2048² PCFSoft single directional light, rendered **once** (static) instead of per frame.
 - **Pixel ratio**: `Math.min(devicePixelRatio, 2)` (unchanged; not the trigger — repro at dpr=1).
 - **Per-frame allocations**: none in the hot loop (shared `animDummy` Object3D, hoisted camera vectors).
-- **Headless real-time FPS (SwiftShader, CDP rAF deltas)**: at 1280×657 seed 42, fixed = **~2.4 s/frame (~0.4 FPS)**. At 800×600, 3 s sample: fixed 6 frames (**2.0 FPS, ~577 ms/frame**). Software WebGL stays slow in absolute terms; the fix is a >5× relative improvement over the broken version and removes what made it pathological (34 point lights, full-screen transmission re-render, per-frame 2048² shadow re-render). On hardware GPUs the fixed scene (≈210 draw calls, 37k triangles, 4 point lights, no transmission pass, one-time shadow map) runs at full refresh rate. Note: `--virtual-time-budget` screenshots fast-forward rAF and do **not** measure real frame rate.
+- **Headless real-time FPS (SwiftShader, CDP rAF deltas)**: at 1280×657 seed 42, fixed = **~2.4 s/frame (~0.4 FPS)**. At 800×600, 3 s sample: fixed 6 frames (**2.0 FPS, ~577 ms/frame**). Software WebGL stays slow in absolute terms; the fix is a >5× relative improvement over the broken version and removes what made it pathological (34 point lights, full-screen transmission re-render, per-frame 2048² shadow re-render). On hardware GPUs the fixed scene (204 draw calls, 54,850 triangles at seed 3515738788, 4 point lights, no transmission pass, one-time shadow map) runs at full refresh rate. Note: `--virtual-time-budget` screenshots fast-forward rAF and do **not** measure real frame rate.
 
 ## Verification Checklist (Headless Chrome)
 1. `node --check src/main.js` → syntax OK ✓
@@ -211,7 +214,9 @@ Two-layer proof that cars **never** intersect OUR_BUILDING_PLOT:
 14. **Building/car/people variants visibly diverse** ✓
 15. **Mouse drag verified via CDP**: PointerEvents dispatched, yaw/pitch read back, within clamps ✓
 16. **High-rise view**: Camera at ~92 m, city reads from above through window ✓
-17. **Asset gallery**: `assets.html` loads all 26 variants, turntable works ✓
+17. **Asset gallery**: `/assets` redirects to `assets.html`, loads all 26 variants, zero console errors, turntable works ✓
+18. **Seed 3515738788 high-rise check**: `seed === 3515738788`, camera height 91.65 m, resting pitch ≈ −27°, horizon projected at screen y≈81.6/600 with ground at +100 m around y≈418.7 — city fills the lower frame, sky/skyline above ✓
+19. **Window-bottom flicker check**: final geometry readback gives exterior sill back z=5.23, bottom-frame front z=5.15 (gap 0.08 m), glass z=5.18 with `depthWrite=false`; saved before/after PNGs are under the task data dir. Baseline geometry had gap 0.00 m and glass `depthWrite=true`.
 
 ## Three.js r160 API Notes
 - `THREE.SRGBColorSpace` for canvas textures (replaces legacy `encoding`).
@@ -225,6 +230,7 @@ Two-layer proof that cars **never** intersect OUR_BUILDING_PLOT:
 ```
 index.html              # Entry point, import map, canvas, UI
 assets.html             # Asset gallery preview page
+assets/index.html       # /assets redirect to ../assets.html
 style.css               # Styling (fullscreen canvas, overlay info)
 src/main.js             # Main scene logic (single module, ~1400 lines)
 src/assets.js           # ASSETS registry + preview builders (shared)
@@ -238,7 +244,7 @@ NOTES.md                # This file (updated)
 ```
 
 ## Salvage Provenance
-This branch (`fm/window-city-view-highrise-assets-v2`) incorporates the uncommitted work from the previous failed task (`fm/window-city-view-highrise-assets` at `/home/ubuntu/.treehouse/window-city-view-9bf99f/1/window-city-view`). The following were salvaged **read-only** and adapted:
+This branch (`fm/window-city-view-seed-fixes-v2`) incorporates the uncommitted work from the previous failed task (`fm/window-city-view-seed-fixes` at `/home/ubuntu/.treehouse/window-city-view-9bf99f/1/window-city-view`) and builds on `fm/window-city-view-highrise-assets-v2` content already on main. The following were salvaged **read-only** and adapted:
 
 - `src/main.js` diff (+290/-85): High-rise view, collision keep-out, ASSETS registry wiring, our tower placement, street furniture, pitch clamp -75°.
 - `src/assets.js` (new): Complete ASSETS registry (CAR_TYPES, PEDESTRIAN_TYPES, BUILDING_STYLES, STREET_FURNITURE) + preview builders.

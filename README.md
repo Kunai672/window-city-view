@@ -10,7 +10,7 @@ Serve the repo root with any static HTTP server (ES modules require `http://`, n
 python3 -m http.server 8080
 ```
 
-Then open http://localhost:8080 in a browser.
+Then open http://localhost:8080 in a browser. The asset gallery is at http://localhost:8080/assets (it redirects to /assets.html) or directly at http://localhost:8080/assets.html.
 
 ## Controls
 
@@ -21,14 +21,14 @@ Then open http://localhost:8080 in a browser.
 
 ## Asset Gallery
 
-Open `assets.html` (or http://localhost:8080/assets.html) to preview every asset variant in a labeled grid with a slow turntable. Drag to orbit, double-click to toggle auto-spin. All variants come from `src/assets.js` — the single source of truth shared with the main scene.
+Open http://localhost:8080/assets — this route redirects to http://localhost:8080/assets.html (`assets/index.html` → `../assets.html`) — to preview every asset variant in a labeled grid with a slow turntable. Drag to orbit, double-click to toggle auto-spin. All 26 variants come from `src/assets.js`, the single source of truth shared with the main scene.
 
 ## Features
 
-- **High-rise interior**: Camera at floor 25 (~90 m up), room positioned at the south face of our own tower. Window sill at 1.2 m, eye level at 1.65 m above floor.
+- **High-rise interior**: Camera at floor 25 (~91.65 m up: 25 × 3.6 m + 1.65 m eye level), room positioned at the south face of our own tower. Window sill at 0.75 m, resting pitch −27° so the horizon sits above the window centre and the city reads from above.
 - **Clear window**: Glass pane is a transparent `MeshPhysicalMaterial` (transmission 0, opacity 0.03, no tint) — reads as essentially invisible open glass.
 - **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. 1–4 buildings per block, heights by style.
-- **Our building plot**: The block containing (0,0) is reserved for our high-rise tower. No other buildings crowd a 15 m margin around it; a 45 m "low-rise ring" keeps the skyline beyond our floor level.
+- **Our building plot**: The block containing (0,0) is reserved for our high-rise tower. No other buildings crowd a 15 m margin around it; an 85 m "low-rise ring" keeps foreground blocks below ~53.6 m so the street grid stays visible from the window.
 - **Building keep-out zone**: Guaranteed 25 m clearance in front of window — no building can intersect the room or the keep-out volume.
 - **Continuous roads**: Each street drawn as a full-length strip spanning the entire city extent — no gaps between intersections. Crosswalks at every intersection.
 - **Building styles** (from ASSETS registry): Residential (12–60 m), Office Tower (50–120 m), Shopfront (8–20 m, awning/signage), Mixed Use (20–80 m). Per-style facade textures, window grids (70% lit at dusk), roof details.
@@ -40,8 +40,8 @@ Open `assets.html` (or http://localhost:8080/assets.html) to preview every asset
 - **Pedestrians** (4 PEDESTRIAN_TYPES from ASSETS registry): Adult (business/casual/winter), Child (casual/school), Elderly (casual/walker), Worker (construction/delivery/maintenance with hi-vis vests). Varied heights, clothing, walking gait with bob/sway.
 - **Dusk sky**: Gradient dome (deep blue zenith → purple twilight → warm orange horizon → pale glow), low western sun disk, 6 drifting cloud layers.
 - **Lighting**: Hemisphere (cool sky / warm ground), low directional sun (warm, long shadows, 2048² PCF soft shadow map rendered once), ambient fill, 4 nearest-lamp point lights, fog tuned to palette, ACES filmic tone mapping.
-- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per CAR_TYPES entry), pedestrians (per PEDESTRIAN_TYPES entry), street lamps (merged), street furniture (merged). ~210 draw calls / ~37k triangles at seed 42 (target <900).
-- **Debug hook**: After first frame, `window.__ready = true` and `window.__scene = { seed, buildingCount, carCount, personCount, drawCalls, clearanceM, fov, cameraDistanceToWindow, cameraHeight, highriseFloor, ourPlot, camera: { getYaw, getPitch }, carPositions, pedPositions, carIntersectsPlot }`. Also `window.__stats()` for live stats, `window.__carAnimData`, `window.__pedAnimData` for position inspection.
+- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per CAR_TYPES entry), pedestrians (per PEDESTRIAN_TYPES entry), street lamps (merged), street furniture (merged). At seed 3515738788: 204 draw calls / 54,850 triangles (target <900).
+- **Debug hook**: After first frame, `window.__ready = true` and `window.__scene = { seed, buildingCount, carCount, personCount, drawCalls, clearanceM, fov, cameraDistanceToWindow, cameraHeight, highriseFloor, ourPlot, assetCounts, camera: { getYaw, getPitch }, carPositions, pedPositions, carIntersectsPlot }`. Also `window.__stats()` for live stats including `assetCounts`, `window.__carAnimData`, `window.__pedAnimData` for position inspection.
 
 ## Asset Registry (src/assets.js)
 
@@ -84,14 +84,14 @@ Bench, Trash Bin, Street Tree, Planter, Bike Rack, Newsstand, Mailbox — each w
 - **Animation**: Delta-time loop, `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`, resize handling.
 - **Mouse drag**: PointerEvents on canvas, clamped yaw/pitch, lerp smoothing, idle sway blend-in on release.
 
-## Performance Guardrails (verified)
+## Performance Guardrails (verified at seed 3515738788)
 
 - ≤ 6 PointLights (4 nearest street lamps + 0 others)
 - NO material with `transmission > 0` (glass uses plain transparent material)
 - `renderer.shadowMap.autoUpdate = false` with one `needsUpdate` (static shadows)
 - Pixel ratio `Math.min(devicePixelRatio, 2)`
 - Merged static geometries + InstancedMesh for all repeated objects
-- Draw calls < ~900 (actual ~210 at seed 42)
+- Draw calls < ~900 (actual 204 at seed 3515738788)
 
 ## Verification
 
