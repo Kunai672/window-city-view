@@ -27,20 +27,20 @@ Open http://localhost:8080/assets — this route redirects to http://localhost:8
 
 - **High-rise interior**: Camera at floor 25 (~91.65 m up: 25 × 3.6 m + 1.65 m eye level), room positioned at the south face of our own tower. Window sill at 0.75 m, resting pitch −27° so the horizon sits above the window centre and the city reads from above.
 - **Clear window**: Glass pane is a transparent `MeshPhysicalMaterial` (transmission 0, opacity 0.03, no tint) — reads as essentially invisible open glass.
-- **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. 1–4 buildings per block, heights by style.
-- **Our building plot**: The block containing (0,0) is reserved for our high-rise tower. No other buildings crowd a 15 m margin around it; an 85 m "low-rise ring" keeps foreground blocks below ~53.6 m so the street grid stays visible from the window.
+- **Procedural city**: Seeded RNG (mulberry32), ~400×400 m extent, street grid with blocks 24–40 m, roads 9 m wide, sidewalks 3 m wide. Up to 3 non-overlapping buildings per block, with heights by style.
+- **Our building plot**: The block containing (0,0) is reserved for our high-rise tower. No other buildings crowd a 15 m margin around it; an 85 m mid-rise ring keeps foreground blocks below ~41.7 m so the street grid stays visible from the window.
 - **Building keep-out zone**: Guaranteed 25 m clearance in front of window — no building can intersect the room or the keep-out volume.
 - **Continuous roads**: Each street drawn as a full-length strip spanning the entire city extent — no gaps between intersections. Crosswalks at every intersection.
-- **Building styles** (from ASSETS registry): Residential (12–60 m), Office Tower (50–120 m), Shopfront (8–20 m, awning/signage), Mixed Use (20–80 m). Per-style facade textures, window grids (70% lit at dusk), roof details.
+- **Building styles** (from ASSETS registry): Residential (12–60 m), Office Tower (50–120 m), Shopfront (8–20 m, awning/signage), Mixed Use (20–80 m). Per-style masonry, concrete, and curtain-wall textures use floor- and bay-scaled mapping, varied emissive windows, and roof details.
 - **Street furniture** (from ASSETS registry): Benches, trash bins, street trees, planters, bike racks, newsstands, mailboxes — merged into a single mesh for performance.
 - **Rooftop clutter**: AC units, water towers, antennas, parapets on buildings per style probability.
-- **Roads & sidewalks**: Asphalt texture with aggregate noise and cracks; concrete paver sidewalk texture with stains; dashed yellow center lines, solid white edge lines; crosswalk stripes.
-- **Street lamps**: Poles with arms and emissive bulbs along roads (every 40 m); only the 4 nearest lamps cast real PointLights for warm pools of light.
+- **Roads & sidewalks**: Physically tiled asphalt with aggregate and hairline cracks, staggered concrete pavers, raised curbs, dashed center lines, and transparent zebra-crossing markings.
+- **Street lamps**: Poles with arms and emissive bulbs along roads (every 40 m); four nearby lamps create warm street pools, with a low-level practical light inside the room.
 - **Traffic** (7 CAR_TYPES from ASSETS registry): Sedan, SUV, Hatchback, Coupe, Van, Taxi (yellow), Small Truck (commercial). Each with distinct proportions, wheel sizes, color palettes. Lane offsets clamped so cars **never enter our building plot** — verified by `scripts/check-collisions.mjs`.
 - **Pedestrians** (4 PEDESTRIAN_TYPES from ASSETS registry): Adult (business/casual/winter), Child (casual/school), Elderly (casual/walker), Worker (construction/delivery/maintenance with hi-vis vests). Varied heights, clothing, walking gait with bob/sway.
-- **Dusk sky**: Gradient dome (deep blue zenith → purple twilight → warm orange horizon → pale glow), low western sun disk, 6 drifting cloud layers.
-- **Lighting**: Hemisphere (cool sky / warm ground), low directional sun (warm, long shadows, 2048² PCF soft shadow map rendered once), ambient fill, 4 nearest-lamp point lights, fog tuned to palette, ACES filmic tone mapping.
-- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per CAR_TYPES entry), pedestrians (per PEDESTRIAN_TYPES entry), street lamps (merged), street furniture (merged). At seed 3515738788: 204 draw calls / 54,850 triangles (target <900).
+- **Dusk sky**: Atmospheric blue-hour gradient, soft sunset glow, low sun disk, and five translucent drifting cloud banks.
+- **Lighting**: Cool sky and warm ground hemisphere light, warm low-angle sun (2048² PCF soft shadow map rendered once), restrained ambient fill, four street lamps plus one warm room light, distance haze, and ACES filmic tone mapping.
+- **Performance**: InstancedMeshes for buildings (per facade variant), cars (per CAR_TYPES entry), pedestrians (per PEDESTRIAN_TYPES entry), street lamps (merged), and street furniture (merged). Live draw-call and object counts are available under Scene details.
 - **Debug hook**: After first frame, `window.__ready = true` and `window.__scene = { seed, buildingCount, carCount, personCount, drawCalls, clearanceM, fov, cameraDistanceToWindow, cameraHeight, highriseFloor, ourPlot, assetCounts, camera: { getYaw, getPitch }, carPositions, pedPositions, carIntersectsPlot }`. Also `window.__stats()` for live stats including `assetCounts`, `window.__carAnimData`, `window.__pedAnimData` for position inspection.
 
 ## Asset Registry (src/assets.js)
@@ -84,9 +84,9 @@ Bench, Trash Bin, Street Tree, Planter, Bike Rack, Newsstand, Mailbox — each w
 - **Animation**: Delta-time loop, `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`, resize handling.
 - **Mouse drag**: PointerEvents on canvas, clamped yaw/pitch, lerp smoothing, idle sway blend-in on release.
 
-## Performance Guardrails (verified at seed 3515738788)
+## Performance Guardrails
 
-- ≤ 6 PointLights (4 nearest street lamps + 0 others)
+- ≤ 6 PointLights (4 nearest street lamps + 1 interior fill)
 - NO material with `transmission > 0` (glass uses plain transparent material)
 - `renderer.shadowMap.autoUpdate = false` with one `needsUpdate` (static shadows)
 - Pixel ratio `Math.min(devicePixelRatio, 2)`

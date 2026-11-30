@@ -3,7 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Window City View</title>
+  <meta name="theme-color" content="#18232d">
+  <meta name="description" content="A quiet, living city view from a high-rise window at blue hour.">
+  <title>Blue Hour - Window City View</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
@@ -16,9 +18,42 @@
 </head>
 <body>
   <canvas id="canvas"></canvas>
-  <div id="info">
-    <div id="seed-display">Seed: <span id="seed-value">loading...</span></div>
-    <div id="stats-display">Buildings: <span id="building-count">-</span> | Cars: <span id="car-count">-</span> | People: <span id="person-count">-</span> | Draw calls: <span id="draw-calls">-</span></div>
+  <div class="scene-ui">
+    <header class="masthead">
+      <div class="window-mark" aria-hidden="true">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <div class="masthead-copy">
+        <span class="eyebrow">A WINDOW ON THE CITY</span>
+        <span class="masthead-title">Twenty-five floors up</span>
+      </div>
+    </header>
+    <div class="scene-state"><span class="live-dot"></span> BLUE HOUR</div>
+
+    <div class="lower-third">
+      <div class="lower-copy">
+        <span class="eyebrow">THE EVENING, IN MOTION</span>
+        <h1>City lights<br><em>coming on.</em></h1>
+        <p>A quiet view above the avenues.</p>
+      </div>
+      <div class="look-hint">
+        <span class="look-mark" aria-hidden="true"><i></i></span>
+        <span><b>DRAG TO LOOK</b><small>Take in the view</small></span>
+      </div>
+    </div>
+
+    <details id="telemetry" class="telemetry">
+      <summary>Scene details</summary>
+      <div class="telemetry-content">
+        <div class="telemetry-seed">CITY SEED <span id="seed-value">loading...</span></div>
+        <div id="stats-display">
+          <span><b id="building-count">-</b> buildings</span>
+          <span><b id="car-count">-</b> cars</span>
+          <span><b id="person-count">-</b> people</span>
+          <span><b id="draw-calls">-</b> draw calls</span>
+        </div>
+      </div>
+    </details>
   </div>
   <script type="module" src="src/main.js"></script>
 </body>

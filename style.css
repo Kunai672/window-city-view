@@ -1,39 +1,433 @@
+:root {
+  color-scheme: dark;
+  --ink: #f2eee5;
+  --muted: rgba(235, 231, 220, 0.63);
+  --brass: #cda878;
+  --panel: rgba(19, 24, 29, 0.42);
+}
+
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #000;
+  background: #18232d;
+}
+
+body {
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 #canvas {
+  position: fixed;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
 }
 
-#info {
+.scene-ui {
   position: fixed;
-  top: 12px;
-  left: 12px;
-  color: #fff;
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  text-shadow: 0 0 4px rgba(0,0,0,0.8), 0 1px 2px rgba(0,0,0,0.6);
-  pointer-events: none;
   z-index: 10;
-  background: rgba(0, 0, 0, 0.3);
-  padding: 8px 12px;
-  border-radius: 4px;
-  backdrop-filter: blur(4px);
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-#info div {
-  margin: 2px 0;
+.scene-ui::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background:
+    linear-gradient(180deg, rgba(12, 17, 23, 0.32), transparent 23%),
+    radial-gradient(ellipse at 4% 94%, rgba(12, 16, 19, 0.58), transparent 42%),
+    radial-gradient(ellipse at 98% 4%, rgba(10, 15, 20, 0.25), transparent 34%);
+}
+
+.masthead {
+  position: absolute;
+  top: 30px;
+  left: 36px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 54px;
+  padding: 10px 16px 10px 11px;
+  border: 1px solid rgba(244, 237, 221, 0.17);
+  border-radius: 3px;
+  background: linear-gradient(115deg, rgba(21, 27, 31, 0.72), rgba(21, 27, 31, 0.34));
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(12px);
+  animation: arrive 900ms cubic-bezier(0.2, 0.75, 0.2, 1) both;
+}
+
+.window-mark {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid rgba(205, 168, 120, 0.7);
+}
+
+.window-mark span {
+  border: 1px solid rgba(235, 231, 220, 0.72);
+}
+
+.masthead-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.eyebrow,
+.scene-state,
+.look-hint b,
+.telemetry summary,
+.telemetry-seed {
+  font-family: "Avenir Next", "Gill Sans", "Trebuchet MS", sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  line-height: 1.3;
+}
+
+.eyebrow {
+  color: var(--brass);
+}
+
+.masthead-title {
+  color: var(--ink);
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-size: 17px;
+  letter-spacing: 0.015em;
+}
+
+.scene-state {
+  position: absolute;
+  top: 38px;
+  right: 39px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: rgba(245, 239, 225, 0.83);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  animation: arrive 900ms 120ms both;
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d8b17e;
+  box-shadow: 0 0 10px rgba(221, 174, 112, 0.8);
+}
+
+.lower-third {
+  position: absolute;
+  right: 38px;
+  bottom: 34px;
+  left: 39px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  animation: arrive 1100ms 180ms both;
+}
+
+.lower-copy {
+  position: relative;
+  padding: 0 0 2px 1px;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.5);
+}
+
+.lower-copy::before {
+  position: absolute;
+  z-index: -1;
+  right: -100px;
+  bottom: -45px;
+  left: -50px;
+  height: 245px;
+  content: "";
+  background: radial-gradient(ellipse at 34% 100%, rgba(14, 19, 22, 0.47), transparent 70%);
+}
+
+.lower-copy h1 {
+  margin-top: 10px;
+  color: #f4efe5;
+  font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  font-size: clamp(38px, 5vw, 62px);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 0.94;
+}
+
+.lower-copy h1 em {
+  color: #d7b68d;
+  font-weight: 400;
+}
+
+.lower-copy p {
+  margin-top: 12px;
+  color: rgba(242, 238, 229, 0.7);
+  font-family: "Avenir Next", "Gill Sans", "Trebuchet MS", sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.035em;
+}
+
+.look-hint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 3px;
+  padding: 11px 14px;
+  border: 1px solid rgba(244, 237, 221, 0.2);
+  border-radius: 3px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+}
+
+.look-hint > span:last-child {
+  display: grid;
+  gap: 4px;
+}
+
+.look-hint b {
+  color: var(--ink);
+}
+
+.look-hint small {
+  color: var(--muted);
+  font-family: "Avenir Next", "Gill Sans", "Trebuchet MS", sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.look-mark {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(205, 168, 120, 0.8);
+  border-radius: 50%;
+}
+
+.look-mark::before,
+.look-mark::after,
+.look-mark i {
+  position: absolute;
+  display: block;
+  content: "";
+  background: var(--brass);
+}
+
+.look-mark::before {
+  top: 13px;
+  left: 5px;
+  width: 16px;
+  height: 1px;
+}
+
+.look-mark::after {
+  top: 5px;
+  left: 13px;
+  width: 1px;
+  height: 16px;
+}
+
+.look-mark i {
+  top: 10px;
+  left: 10px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #e8d5b6;
+  border-radius: 50%;
+  background: #29323a;
+}
+
+.telemetry {
+  position: absolute;
+  top: 97px;
+  right: 34px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 36px));
+  color: var(--ink);
+  pointer-events: auto;
+  animation: arrive 900ms 220ms both;
+}
+
+.telemetry summary {
+  width: max-content;
+  margin-left: auto;
+  padding: 8px 11px;
+  border: 1px solid rgba(244, 237, 221, 0.17);
+  border-radius: 2px;
+  background: rgba(20, 25, 29, 0.42);
+  color: rgba(245, 239, 225, 0.78);
+  cursor: pointer;
+  list-style: none;
+  backdrop-filter: blur(8px);
+}
+
+.telemetry summary::-webkit-details-marker {
+  display: none;
+}
+
+.telemetry summary::before {
+  margin-right: 8px;
+  color: var(--brass);
+  content: "+";
+  font-size: 12px;
+}
+
+.telemetry[open] summary::before {
+  content: "−";
+}
+
+.telemetry-content {
+  margin-top: 7px;
+  padding: 12px 14px;
+  border: 1px solid rgba(244, 237, 221, 0.14);
+  background: rgba(18, 23, 27, 0.78);
+  font-family: "Avenir Next", "Gill Sans", "Trebuchet MS", sans-serif;
+  font-size: 11px;
+  backdrop-filter: blur(12px);
+}
+
+.telemetry-seed {
+  display: flex;
+  justify-content: space-between;
+  gap: 22px;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+
+.telemetry-seed span {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+#stats-display {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 20px;
+  color: var(--muted);
+}
+
+#stats-display b {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 640px) {
+  .masthead {
+    top: 17px;
+    left: 17px;
+    gap: 10px;
+    min-height: 48px;
+    padding: 8px 11px 8px 8px;
+  }
+
+  .window-mark {
+    width: 28px;
+    height: 28px;
+  }
+
+  .masthead-title {
+    font-size: 15px;
+  }
+
+  .scene-state {
+    top: 29px;
+    right: 18px;
+    font-size: 8px;
+  }
+
+  .telemetry {
+    top: 68px;
+    right: 17px;
+  }
+
+  .lower-third {
+    right: 17px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    left: 18px;
+    align-items: flex-end;
+  }
+
+  .lower-copy h1 {
+    font-size: clamp(30px, 9.5vw, 48px);
+  }
+
+  .lower-copy p {
+    max-width: 205px;
+    font-size: 11px;
+  }
+
+  .look-hint {
+    gap: 8px;
+    margin-bottom: 1px;
+    padding: 8px;
+  }
+
+  .look-mark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .look-mark::before {
+    top: 11px;
+    left: 4px;
+    width: 14px;
+  }
+
+  .look-mark::after {
+    top: 4px;
+    left: 11px;
+    height: 14px;
+  }
+
+  .look-mark i {
+    top: 8px;
+    left: 8px;
+  }
+}
+
+@media (max-width: 390px) {
+  .scene-state {
+    display: none;
+  }
+
+  .look-hint small {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }
