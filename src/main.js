@@ -1,92 +1,31 @@
 import * as THREE from 'three';
-import { ASSETS } from './assets.js';
+import {
+  ASSETS,
+  FACADE_TEXTURE_VARIANTS,
+  FACADE_TILE_WORLD_W,
+  FACADE_TILE_WORLD_H,
+  makeFacadeTexture,
+  makeBaseBandTexture,
+  makeSkylineTexture,
+  createCarMaterials,
+  buildCarGeometry,
+  createPedestrianMaterials,
+  buildPedestrianGeometry,
+  buildBaseBandGeometry,
+  buildAwningGeometry,
+  buildBalconyBandGeometry,
+  buildCrownGeometry,
+  buildPenthouseGeometry,
+  buildWaterTowerGeometry,
+  buildParapetGeometry,
+  buildFurnitureGeometry,
+  mergeGeometries
+} from './assets.js';
 
 // ============================================================================
-// Inlined BufferGeometryUtils.mergeBufferGeometries (from three.js r160)
+// Geometry merge (shared with the asset gallery via src/assets.js)
 // ============================================================================
-const BufferGeometryUtils = {
-  mergeBufferGeometries: function (geometries, useGroups = false) {
-    const isIndexed = geometries[0].index !== null;
-    const attributesUsed = new Set(Object.keys(geometries[0].attributes));
-    const morphAttributesUsed = new Set(Object.keys(geometries[0].morphAttributes));
-    const attributes = {};
-    const morphAttributes = {};
-    const mergedGeometry = new THREE.BufferGeometry();
-    let vertexOffset = 0;
-    let indexArray = [];
-    for (let i = 0; i < geometries.length; i++) {
-      const geometry = geometries[i];
-      const attributesArray = Object.keys(geometry.attributes);
-      for (let j = 0; j < attributesArray.length; j++) {
-        const name = attributesArray[j];
-        if (!attributesUsed.has(name)) continue;
-        if (!attributes[name]) attributes[name] = [];
-        attributes[name].push(geometry.attributes[name]);
-      }
-      const morphAttributesArray = Object.keys(geometry.morphAttributes);
-      for (let j = 0; j < morphAttributesArray.length; j++) {
-        const name = morphAttributesArray[j];
-        if (!morphAttributesUsed.has(name)) continue;
-        if (!morphAttributes[name]) morphAttributes[name] = [];
-        morphAttributes[name].push(geometry.morphAttributes[name]);
-      }
-      if (isIndexed) {
-        const index = geometry.index;
-        const idxArray = index.array;
-        for (let j = 0; j < idxArray.length; j++) {
-          indexArray.push(idxArray[j] + vertexOffset);
-        }
-        vertexOffset += geometry.attributes.position.count;
-      } else {
-        vertexOffset += geometry.attributes.position.count;
-      }
-    }
-    if (isIndexed) {
-      const TypedArray = indexArray.length > 65535 ? Uint32Array : Uint16Array;
-      mergedGeometry.setIndex(new THREE.BufferAttribute(new TypedArray(indexArray), 1));
-    }
-    for (const name in attributes) {
-      const combined = BufferGeometryUtils._mergeBufferAttributes(attributes[name]);
-      mergedGeometry.setAttribute(name, combined);
-    }
-    for (const name in morphAttributes) {
-      const combined = BufferGeometryUtils._mergeBufferAttributes(morphAttributes[name]);
-      mergedGeometry.setMorphAttribute(name, combined);
-    }
-    if (useGroups) {
-      let groupStart = 0;
-      for (let i = 0; i < geometries.length; i++) {
-        const geometry = geometries[i];
-        const count = isIndexed ? geometry.index.count : geometry.attributes.position.count;
-        mergedGeometry.addGroup(groupStart, count, i);
-        groupStart += count;
-      }
-    }
-    return mergedGeometry;
-  },
-  _mergeBufferAttributes: function (attributes) {
-    let TypedArray;
-    const array = attributes[0].array;
-    if (array instanceof Float32Array) TypedArray = Float32Array;
-    else if (array instanceof Uint32Array) TypedArray = Uint32Array;
-    else if (array instanceof Uint16Array) TypedArray = Uint16Array;
-    else if (array instanceof Int32Array) TypedArray = Int32Array;
-    else if (array instanceof Int16Array) TypedArray = Int16Array;
-    else if (array instanceof Uint8Array) TypedArray = Uint8Array;
-    else TypedArray = Float32Array;
-    const itemSize = attributes[0].itemSize;
-    const normalized = attributes[0].normalized;
-    let size = 0;
-    for (let i = 0; i < attributes.length; i++) size += attributes[i].array.length;
-    const mergedArray = new TypedArray(size);
-    let offset = 0;
-    for (let i = 0; i < attributes.length; i++) {
-      mergedArray.set(attributes[i].array, offset);
-      offset += attributes[i].array.length;
-    }
-    return new THREE.BufferAttribute(mergedArray, itemSize, normalized);
-  }
-};
+const BufferGeometryUtils = { mergeBufferGeometries: mergeGeometries };
 
 // ============================================================================
 // Seeded RNG (mulberry32)
@@ -121,7 +60,11 @@ function randChoice(arr) { return arr[randInt(0, arr.length - 1)]; }
 const assetCounts = {
   carTypes: Object.fromEntries(ASSETS.CAR_TYPES.map((a) => [a.id, 0])),
   pedestrianTypes: Object.fromEntries(ASSETS.PEDESTRIAN_TYPES.map((a) => [a.id, 0])),
+  pedestrianVariations: Object.fromEntries(
+    ASSETS.PEDESTRIAN_TYPES.flatMap((t) => t.variations.map((v) => [t.id + '/' + v, 0]))
+  ),
   buildingStyles: Object.fromEntries(ASSETS.BUILDING_STYLES.map((a) => [a.id, 0])),
+  facadeVariants: Object.fromEntries(Array.from({ length: FACADE_TEXTURE_VARIANTS }, (_, i) => [String(i), 0])),
   streetFurniture: Object.fromEntries(ASSETS.STREET_FURNITURE.map((a) => [a.id, 0]))
 };
 
@@ -173,136 +116,18 @@ const DRAG_SENSITIVITY = 0.004;
 const LERP_FACTOR = 0.1;
 
 // ============================================================================
-// Facade texture generation
+// Facade / storefront / skyline textures (builders shared with the gallery)
 // ============================================================================
 const facadeTextures = [];
-const FACADE_TEXTURE_VARIANTS = 8; // Reduced variants for fewer draw calls
-const FACADE_TILE_WIDTH = 256;
-const FACADE_TILE_HEIGHT = 320;
-
-function generateFacadeTexture(variant) {
-  const canvas = document.createElement('canvas');
-  const emissiveCanvas = document.createElement('canvas');
-  canvas.width = emissiveCanvas.width = FACADE_TILE_WIDTH * 2;
-  canvas.height = emissiveCanvas.height = FACADE_TILE_HEIGHT * 2;
-  const ctx = canvas.getContext('2d');
-  const emissiveCtx = emissiveCanvas.getContext('2d');
-  const style = variant % 4;
-  const windowColors = ['#17212a', '#182630', '#172533', '#19232b'];
-  const darkGlass = windowColors[style];
-  const texture = new THREE.CanvasTexture(canvas);
-  const emissiveMap = new THREE.CanvasTexture(emissiveCanvas);
-
-  for (let row = 0; row < 2; row++) {
-    for (let col = 0; col < 2; col++) {
-      const x = col * FACADE_TILE_WIDTH;
-      const y = row * FACADE_TILE_HEIGHT;
-      const glassTower = style === 2;
-      const variation = randInt(-8, 8);
-      const wallTone = style === 1
-        ? `hsl(200, 5%, ${47 + variation}%)`
-        : `hsl(${style === 0 ? 18 : 28}, ${style === 0 ? 23 : 14}%, ${style === 3 ? 57 + variation : 45 + variation}%)`;
-
-      ctx.fillStyle = glassTower ? '#243b4c' : wallTone;
-      ctx.fillRect(x, y, FACADE_TILE_WIDTH, FACADE_TILE_HEIGHT);
-      emissiveCtx.fillStyle = '#000';
-      emissiveCtx.fillRect(x, y, FACADE_TILE_WIDTH, FACADE_TILE_HEIGHT);
-
-      if (style === 0) {
-        ctx.strokeStyle = 'rgba(43, 27, 21, 0.24)';
-        ctx.lineWidth = 2;
-        for (let course = 0; course <= FACADE_TILE_HEIGHT; course += 24) {
-          ctx.beginPath();
-          ctx.moveTo(x, y + course);
-          ctx.lineTo(x + FACADE_TILE_WIDTH, y + course);
-          ctx.stroke();
-          const offset = (course / 24) % 2 ? 0 : 32;
-          for (let joint = offset; joint < FACADE_TILE_WIDTH; joint += 64) {
-            ctx.beginPath();
-            ctx.moveTo(x + joint, y + course - 24);
-            ctx.lineTo(x + joint, y + course);
-            ctx.stroke();
-          }
-        }
-      } else if (style === 1) {
-        ctx.strokeStyle = 'rgba(23, 32, 38, 0.2)';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(x + 2, y + 2, FACADE_TILE_WIDTH - 4, FACADE_TILE_HEIGHT - 4);
-        ctx.strokeRect(x + 12, y + 12, FACADE_TILE_WIDTH - 24, FACADE_TILE_HEIGHT - 24);
-      } else if (glassTower) {
-        ctx.fillStyle = `rgba(105, 153, 177, ${randFloat(0.12, 0.24)})`;
-        ctx.fillRect(x + 15, y + 15, FACADE_TILE_WIDTH * 0.43, FACADE_TILE_HEIGHT - 30);
-        ctx.fillStyle = 'rgba(211, 228, 232, 0.1)';
-        ctx.fillRect(x + FACADE_TILE_WIDTH * 0.62, y + 20, 5, FACADE_TILE_HEIGHT - 40);
-      } else {
-        ctx.strokeStyle = 'rgba(54, 43, 34, 0.13)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x + 8, y + 8, FACADE_TILE_WIDTH - 16, FACADE_TILE_HEIGHT - 16);
-      }
-
-      const lit = rand() < 0.42;
-      const windowX = glassTower ? x + 18 : x + (style === 1 ? 37 : 62);
-      const windowY = glassTower ? y + 18 : y + 54;
-      const windowW = glassTower ? FACADE_TILE_WIDTH - 36 : FACADE_TILE_WIDTH - (style === 1 ? 74 : 124);
-      const windowH = glassTower ? FACADE_TILE_HEIGHT - 36 : FACADE_TILE_HEIGHT - 92;
-      const glass = ctx.createLinearGradient(windowX, windowY, windowX + windowW, windowY + windowH);
-      if (lit) {
-        glass.addColorStop(0, '#604e3c');
-        glass.addColorStop(0.42, '#d4aa72');
-        glass.addColorStop(1, '#8b684b');
-      } else {
-        glass.addColorStop(0, '#101a22');
-        glass.addColorStop(0.55, darkGlass);
-        glass.addColorStop(1, '#25343b');
-      }
-      ctx.fillStyle = 'rgba(12, 17, 20, 0.7)';
-      ctx.fillRect(windowX - 6, windowY - 6, windowW + 12, windowH + 12);
-      ctx.fillStyle = glass;
-      ctx.fillRect(windowX, windowY, windowW, windowH);
-      ctx.fillStyle = 'rgba(219, 226, 220, 0.26)';
-      ctx.fillRect(windowX + windowW * 0.18, windowY, Math.max(3, windowW * 0.045), windowH);
-
-      if (!glassTower) {
-        ctx.fillStyle = 'rgba(28, 35, 38, 0.85)';
-        ctx.fillRect(windowX, windowY + windowH * 0.68, windowW, Math.max(4, windowH * 0.035));
-        ctx.fillStyle = 'rgba(190, 179, 157, 0.8)';
-        ctx.fillRect(windowX - 8, windowY + windowH + 5, windowW + 16, 8);
-        ctx.fillRect(windowX - 6, windowY - 10, windowW + 12, 7);
-      } else {
-        ctx.fillStyle = 'rgba(173, 193, 201, 0.65)';
-        ctx.fillRect(x + 4, y, 7, FACADE_TILE_HEIGHT);
-        ctx.fillRect(x + FACADE_TILE_WIDTH - 11, y, 7, FACADE_TILE_HEIGHT);
-        ctx.fillRect(x, y + FACADE_TILE_HEIGHT - 12, FACADE_TILE_WIDTH, 5);
-      }
-
-      if (lit) {
-        emissiveCtx.fillStyle = '#f2ca8d';
-        emissiveCtx.fillRect(windowX + 4, windowY + 4, windowW - 8, windowH - 8);
-        emissiveCtx.fillStyle = '#fff4d5';
-        emissiveCtx.fillRect(windowX + windowW * 0.19, windowY + 4, Math.max(2, windowW * 0.04), windowH - 8);
-      }
-    }
-  }
-
-  for (let i = 0; i < 1800; i++) {
-    const shade = rand() > 0.5 ? 255 : 0;
-    ctx.fillStyle = `rgba(${shade},${shade},${shade},${randFloat(0.015, 0.055)})`;
-    ctx.fillRect(rand() * canvas.width, rand() * canvas.height, 1, 1);
-  }
-
-  for (const map of [texture, emissiveMap]) {
-    map.wrapS = THREE.RepeatWrapping;
-    map.wrapT = THREE.RepeatWrapping;
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
-    map.needsUpdate = true;
-  }
-  return { map: texture, emissiveMap };
-}
-
 for (let i = 0; i < FACADE_TEXTURE_VARIANTS; i++) {
-  facadeTextures.push(generateFacadeTexture(i));
+  facadeTextures.push(makeFacadeTexture(i, rand));
 }
+
+const baseBandTextures = {};
+for (const kind of ['shopfront', 'mixed', 'office', 'residential']) {
+  baseBandTextures[kind] = makeBaseBandTexture(kind, rand);
+}
+const skylineTexture = makeSkylineTexture(rand);
 
 // Road texture
 function generateRoadTexture() {
@@ -763,49 +588,84 @@ function createCity() {
   const lampHeadMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.6 });
   const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff5e0 });
 
-  // Merge all lamp parts into one geometry per lamp, then instance
-  const lampGeos = [];
+  // Merge each lamp part type across the whole city. Four meshes total keeps
+  // the lamp draw cost flat instead of one draw per material group per lamp.
+  const lampPostGeos = [];
+  const lampHeadGeos = [];
+  const lampBulbGeos = [];
   for (const lp of lampPositions) {
-    const parts = [];
-    const post = lampPostGeo.clone(); post.translate(0, 3, 0); parts.push(post);
-    const arm = lampArmGeo.clone(); arm.translate(lp.side * 0.75, 5.5, 0); arm.rotateZ(lp.side * -Math.PI / 2); parts.push(arm);
-    const head = lampHeadGeo.clone(); head.translate(lp.side * 1.5, 5.8, 0); parts.push(head);
-    const bulb = lampBulbGeo.clone(); bulb.translate(lp.side * 1.5, 5.65, 0); parts.push(bulb);
-    const merged = BufferGeometryUtils.mergeBufferGeometries(parts, true);
-    merged.translate(lp.x, 0.11, lp.z);
-    lampGeos.push(merged);
+    const post = lampPostGeo.clone(); post.translate(lp.x, 0.11 + 3, lp.z); lampPostGeos.push(post);
+    const arm = lampArmGeo.clone();
+    arm.rotateZ(lp.side * -Math.PI / 2);
+    arm.translate(lp.x + lp.side * 0.75, 0.11 + 5.5, lp.z);
+    lampPostGeos.push(arm);
+    const head = lampHeadGeo.clone(); head.translate(lp.x + lp.side * 1.5, 0.11 + 5.8, lp.z); lampHeadGeos.push(head);
+    const bulb = lampBulbGeo.clone(); bulb.translate(lp.x + lp.side * 1.5, 0.11 + 5.65, lp.z); lampBulbGeos.push(bulb);
   }
-  const allLampsGeo = BufferGeometryUtils.mergeBufferGeometries(lampGeos, true);
-  allLampsGeo.computeBoundingSphere();
-  allLampsGeo.computeBoundingBox();
-  // Split into groups by material (post/arm, head, bulb)
-  // For simplicity, use two materials: metal parts + bulb
-  // Actually, let's use a single mesh with multiple materials via groups
-  const lampMesh = new THREE.Mesh(allLampsGeo, [lampPostMat, lampPostMat, lampHeadMat, lampBulbMat]);
-  lampMesh.castShadow = true;
-  cityGroup.add(lampMesh);
+  const lampMeshes = [
+    new THREE.Mesh(BufferGeometryUtils.mergeBufferGeometries(lampPostGeos, false), lampPostMat),
+    new THREE.Mesh(BufferGeometryUtils.mergeBufferGeometries(lampHeadGeos, false), lampHeadMat),
+    new THREE.Mesh(BufferGeometryUtils.mergeBufferGeometries(lampBulbGeos, false), lampBulbMat)
+  ];
+  for (const mesh of lampMeshes) {
+    mesh.castShadow = true;
+    cityGroup.add(mesh);
+  }
 
   // Buildings
   const buildingsByVariant = new Map();
+  // Per-style instance data feeds the storefront bands, awnings, balconies and
+  // roof silhouettes that make each registry style read as a different building.
+  const styleBuildings = Object.fromEntries(ASSETS.BUILDING_STYLES.map((s) => [s.id, []]));
 
   // Draw from a shuffled registry bag instead of allowing one style to miss
   // the city entirely. Every accepted building still comes from ASSETS and the
   // bag is rebuilt from the registry, so all four styles are guaranteed.
   const buildingStyleBag = [];
-  function pickBuildingStyle() {
-    if (buildingStyleBag.length === 0) {
-      buildingStyleBag.push(...ASSETS.BUILDING_STYLES);
-      for (let i = buildingStyleBag.length - 1; i > 0; i--) {
-        const j = randInt(0, i);
-        [buildingStyleBag[i], buildingStyleBag[j]] = [buildingStyleBag[j], buildingStyleBag[i]];
-      }
+  function shuffleInto(bag, items) {
+    bag.push(...items);
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = randInt(0, i);
+      [bag[i], bag[j]] = [bag[j], bag[i]];
     }
+  }
+  function pickBuildingStyle() {
+    if (buildingStyleBag.length === 0) shuffleInto(buildingStyleBag, ASSETS.BUILDING_STYLES);
     return randChoice(buildingStyleBag);
   }
   function consumeBuildingStyle(style) {
     const i = buildingStyleBag.indexOf(style);
     if (i >= 0) buildingStyleBag.splice(i, 1);
   }
+
+  // The forward corridor is what the window actually sees. Cycle through every
+  // (style, facade variant) pair so each style and each of the eight facade
+  // families gets a visible example, not just a city-wide one.
+  const viewPairs = ASSETS.BUILDING_STYLES.flatMap((style) =>
+    style.facadeVariants.map((variant) => ({ style, variant }))
+  );
+  function shuffled(items) {
+    const arr = items.slice();
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = randInt(0, i);
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+  let viewPairBag = [];
+  function refillViewPairBag() {
+    // Consume one random facade variant per style first (so the nearest view
+    // buildings always cover all four styles), then the remaining variants.
+    const first = shuffled(ASSETS.BUILDING_STYLES).map((style) => ({ style, variant: randChoice(style.facadeVariants) }));
+    const used = new Set(first.map((p) => p.style.id + ':' + p.variant));
+    const rest = viewPairs.filter((p) => !used.has(p.style.id + ':' + p.variant));
+    viewPairBag = [...shuffled(rest), ...first];
+  }
+  function pickViewPair() {
+    if (viewPairBag.length === 0) refillViewPairBag();
+    return viewPairBag.pop();
+  }
+  const viewBuildings = [];
 
   function buildingIntersectsKeepOut(bx, bz, bw, bd) {
     const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
@@ -825,14 +685,17 @@ function createCity() {
   }
 
   // Keep the nearest blocks to a mid-rise scale so they frame the streets
-  // without filling the lower half of the window with a single facade.
-  const NEAR_RING = 85;
-  const NEAR_RING_MAX_HEIGHT = HIGHRISE_EYE_HEIGHT - 50;
-  function buildingIntersectsNearRing(bx, bz, bw, bd) {
+  // without filling the lower half of the window with a single facade. A second,
+  // tighter ring keeps the immediate foreground low enough to read the street.
+  const NEAR_RING = 112;
+  const NEAR_RING_MAX_HEIGHT = HIGHRISE_EYE_HEIGHT - 58;
+  const INNER_RING = 58;
+  const INNER_RING_MAX_HEIGHT = 22;
+  function buildingIntersectsRing(bx, bz, bw, bd, ring) {
     const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
     const bMinZ = bz - bd / 2, bMaxZ = bz + bd / 2;
-    return !(bMaxX <= OUR_BUILDING_PLOT.minX - NEAR_RING || bMinX >= OUR_BUILDING_PLOT.maxX + NEAR_RING ||
-             bMaxZ <= OUR_BUILDING_PLOT.minZ - NEAR_RING || bMinZ >= OUR_BUILDING_PLOT.maxZ + NEAR_RING);
+    return !(bMaxX <= OUR_BUILDING_PLOT.minX - ring || bMinX >= OUR_BUILDING_PLOT.maxX + ring ||
+             bMaxZ <= OUR_BUILDING_PLOT.minZ - ring || bMinZ >= OUR_BUILDING_PLOT.maxZ + ring);
   }
 
   for (let i = 0; i < gridLines.length - 1; i++) {
@@ -844,13 +707,18 @@ function createCity() {
       const blockWidth = x2 - x1; const blockDepth = z2 - z1;
       if (blockWidth < 10 || blockDepth < 10) continue;
 
-      const numBuildings = randInt(1, 3);
+      const blockCenterX = (x1 + x2) / 2;
+      const blockCenterZ = (z1 + z2) / 2;
+      const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
+      const inViewCorridor = blockCenterZ > OUR_BUILDING_PLOT.maxZ + 32 && Math.abs(blockCenterX - plotCenterX) < 78;
+      const numBuildings = randInt(2, inViewCorridor ? 4 : 3);
       // Skip our own block — our high-rise tower is placed separately below
       const isOurBlock = (i === ourBlockX && j === ourBlockZ);
       if (isOurBlock) continue;
       const placedInBlock = [];
       for (let b = 0; b < numBuildings; b++) {
-        const style = pickBuildingStyle();
+        const viewPair = inViewCorridor ? pickViewPair() : null;
+        const style = viewPair ? viewPair.style : pickBuildingStyle();
         const minWidth = Math.min(12, blockWidth * 0.65);
         const minDepth = Math.min(12, blockDepth * 0.65);
         const maxWidth = Math.min(32, blockWidth * 0.88);
@@ -864,7 +732,8 @@ function createCity() {
           const bz = randFloat(z1 + bd / 2, z2 - bd / 2);
           if (buildingIntersectsKeepOut(bx, bz, bw, bd)) continue;
           if (buildingIntersectsOurMargin(bx, bz, bw, bd)) continue;
-          if (buildingIntersectsNearRing(bx, bz, bw, bd) && bh > NEAR_RING_MAX_HEIGHT) continue;
+          if (buildingIntersectsRing(bx, bz, bw, bd, INNER_RING) && bh > INNER_RING_MAX_HEIGHT) continue;
+          if (buildingIntersectsRing(bx, bz, bw, bd, NEAR_RING) && bh > NEAR_RING_MAX_HEIGHT) continue;
           const overlapsNeighbor = placedInBlock.some((other) =>
             Math.abs(bx - other.x) < (bw + other.w) / 2 + 1.5 &&
             Math.abs(bz - other.z) < (bd + other.d) / 2 + 1.5
@@ -876,19 +745,20 @@ function createCity() {
         if (!placement) continue;
         const { x: bx, z: bz, w: bw, d: bd, h: bh } = placement;
 
-        const variant = randChoice(style.facadeStyles) * 2 + randInt(0, 1); // map style to facade variant
+        const variant = viewPair ? viewPair.variant : randChoice(style.facadeVariants);
         const clampedVariant = Math.min(variant, FACADE_TEXTURE_VARIANTS - 1);
-        const hasRoofDetail = rand() < style.roofDetailProb;
+        assetCounts.facadeVariants[String(clampedVariant)]++;
+        if (inViewCorridor) viewBuildings.push({ x: bx, z: bz, w: bw, d: bd, h: bh, style: style.id, variant: clampedVariant });
+        // Office towers always get their mechanical crown; other styles use
+        // their registry probability. The silhouette is what makes the style
+        // readable from across the city.
+        const hasRoofDetail = style.id === 'office_tower' || rand() < style.roofDetailProb;
         const roofDetailW = hasRoofDetail ? randFloat(2, bw * 0.6) : 0;
         const roofDetailD = hasRoofDetail ? randFloat(2, bd * 0.6) : 0;
         const roofDetailH = hasRoofDetail ? randFloat(1.5, 5) : 0;
         const roofDetailX = hasRoofDetail ? randFloat(-bw/3, bw/3) : 0;
         const roofDetailZ = hasRoofDetail ? randFloat(-bd/3, bd/3) : 0;
-        // Style-specific roof silhouettes make registry building types
-        // recognisable in the skyline (AC, water tank, antenna, or parapet).
-        const roofDetailType = hasRoofDetail
-          ? ({ office_tower: 2, residential: 1, mixed_use: 0, shopfront: 3 }[style.id] ?? randInt(0, 3))
-          : -1;
+        const roofDetailType = hasRoofDetail ? style.roofDetailType : -1;
 
         if (!buildingsByVariant.has(clampedVariant)) {
           buildingsByVariant.set(clampedVariant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [], styles: [] });
@@ -899,9 +769,10 @@ function createCity() {
         arr.heights.push(bh);
         arr.roofDetails.push(hasRoofDetail ? 1 : 0, roofDetailW, roofDetailH, roofDetailD, roofDetailX, roofDetailZ);
         arr.roofTypes.push(roofDetailType);
-        const tint = new THREE.Color().setHSL(randFloat(style.tintHueRange[0], style.tintHueRange[1]), randFloat(style.tintSatRange[0], style.tintSatRange[1]), randFloat(0.9, 1.1));
+        const tint = new THREE.Color().setHSL(randFloat(style.tintHueRange[0], style.tintHueRange[1]), randFloat(style.tintSatRange[0], style.tintSatRange[1]), randFloat(0.86, 1.0));
         arr.tints.push(tint.r, tint.g, tint.b);
         arr.styles.push(style.id);
+        styleBuildings[style.id].push({ x: bx, z: bz, w: bw, d: bd, h: bh });
         assetCounts.buildingStyles[style.id]++;
         consumeBuildingStyle(style);
         buildingCount++;
@@ -924,7 +795,7 @@ function createCity() {
     const tz = OUR_BUILDING_PLOT.minZ + 2 + td / 2;
     const variant = 2; // glass curtain wall for our tower
     if (!buildingsByVariant.has(variant)) {
-      buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [], styles: [], ourTower: true });
+      buildingsByVariant.set(variant, { positions: [], scales: [], heights: [], roofDetails: [], roofTypes: [], tints: [], styles: [] });
     }
     const arr = buildingsByVariant.get(variant);
     arr.positions.push(tx, th/2, tz);
@@ -934,7 +805,7 @@ function createCity() {
     arr.roofTypes.push(1); // water tower on our roof
     arr.tints.push(1.0, 1.0, 1.0);
     arr.styles.push('our_highrise');
-    arr.isOurTower = true;
+    assetCounts.facadeVariants['2']++;
     ourTower = { x: tx, z: tz, w: tw, d: td, h: th, southFace: tz + td / 2 };
     buildingCount++;
   }
@@ -960,10 +831,14 @@ function createCity() {
     // Guarantee one visible example of every furniture registry type. These
     // are placed on the first sidewalk beyond the foreground blocks, where the
     // high-rise camera can actually see them.
-    const showcaseSidewalk = sidewalks.find((sw) => sw.type === 'h' && sw.y >= OUR_BUILDING_PLOT.maxZ + 45) || randChoice(sidewalks);
+    const showcaseSidewalk = sidewalks.find((sw) => sw.type === 'h' && sw.y >= OUR_BUILDING_PLOT.maxZ + 45)
+      || sidewalks.find((sw) => sw.type === 'h')
+      || randChoice(sidewalks);
+    const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
+    const plotCenterZ = (OUR_BUILDING_PLOT.minZ + OUR_BUILDING_PLOT.maxZ) / 2;
     ASSETS.STREET_FURNITURE.forEach((furniture, i) => {
-      const fx = showcaseSidewalk.type === 'h' ? -21 + i * 7 : showcaseSidewalk.x + showcaseSidewalk.side * 0.8;
-      const fz = showcaseSidewalk.type === 'h' ? showcaseSidewalk.y + showcaseSidewalk.side * 0.8 : -21 + i * 7;
+      const fx = showcaseSidewalk.type === 'h' ? plotCenterX - 18 + i * 6 : showcaseSidewalk.x + showcaseSidewalk.side * 0.8;
+      const fz = showcaseSidewalk.type === 'h' ? showcaseSidewalk.y + showcaseSidewalk.side * 0.8 : plotCenterZ - 18 + i * 6;
       streetFurniture.push({ ...furniture, x: fx, z: fz, rotation: randFloat(0, Math.PI * 2) });
       assetCounts.streetFurniture[furniture.id]++;
     });
@@ -974,37 +849,21 @@ function createCity() {
     const furnitureGeos = [];
     const dummyF = new THREE.Object3D();
     for (const f of streetFurniture) {
-      const parts = [];
-      if (f.type === 'bench') {
-        const seat = new THREE.BoxGeometry(f.width, 0.08, f.depth); seat.translate(0, f.height, 0); parts.push(seat);
-        const back = new THREE.BoxGeometry(f.width, f.height, 0.08); back.translate(0, f.height + f.height/2, -f.depth/2 + 0.04); parts.push(back);
-        for (const lx of [-f.width/2 + 0.1, f.width/2 - 0.1]) {
-          const leg = new THREE.BoxGeometry(0.08, f.height, f.depth - 0.1); leg.translate(lx, f.height/2, 0); parts.push(leg);
-        }
-      } else if (f.type === 'cylinder') {
-        const c = new THREE.CylinderGeometry(f.radius, f.radius * 0.9, f.height, 10); c.translate(0, f.height/2, 0); parts.push(c);
-      } else if (f.type === 'tree') {
-        const trunk = new THREE.CylinderGeometry(f.trunkRadius, f.trunkRadius * 1.2, f.trunkHeight, 8); trunk.translate(0, f.trunkHeight/2, 0); parts.push(trunk);
-        const canopy = new THREE.SphereGeometry(f.canopyRadius, 10, 8); canopy.translate(0, f.trunkHeight + f.canopyRadius * 0.6, 0); parts.push(canopy);
-      } else if (f.type === 'box') {
-        const b = new THREE.BoxGeometry(f.width, f.height, f.depth); b.translate(0, f.height/2, 0); parts.push(b);
-      } else if (f.type === 'rack') {
-        for (let r = 0; r < 3; r++) {
-          const bar = new THREE.CylinderGeometry(0.03, 0.03, f.width, 6); bar.rotateZ(Math.PI/2); bar.translate(0, f.height * (0.5 + r * 0.25), 0); parts.push(bar);
-        }
-      }
-      if (parts.length === 0) continue;
-      const merged = BufferGeometryUtils.mergeBufferGeometries(parts, false);
+      const merged = buildFurnitureGeometry(f);
+      if (!merged.attributes.position) continue;
       dummyF.position.set(f.x, 0.11, f.z); dummyF.rotation.set(0, f.rotation, 0); dummyF.updateMatrix();
       merged.applyMatrix4(dummyF.matrix);
       // Per-registry colour keeps the seven furniture types distinguishable
       // while the entire collection remains one merged, one-draw-call mesh.
-      const itemColor = new THREE.Color(furnitureColor(f));
-      const colorArray = new Float32Array(merged.attributes.position.count * 3);
-      for (let i = 0; i < merged.attributes.position.count; i++) {
-        colorArray[i * 3] = itemColor.r; colorArray[i * 3 + 1] = itemColor.g; colorArray[i * 3 + 2] = itemColor.b;
+      // Trees carry their own brown trunk / green canopy vertex colours.
+      if (!merged.attributes.color) {
+        const itemColor = new THREE.Color(furnitureColor(f));
+        const colorArray = new Float32Array(merged.attributes.position.count * 3);
+        for (let i = 0; i < merged.attributes.position.count; i++) {
+          colorArray[i * 3] = itemColor.r; colorArray[i * 3 + 1] = itemColor.g; colorArray[i * 3 + 2] = itemColor.b;
+        }
+        merged.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
       }
-      merged.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
       merged.computeBoundingSphere(); merged.computeBoundingBox();
       furnitureGeos.push(merged);
     }
@@ -1019,10 +878,10 @@ function createCity() {
   }
 
   // Verification — our own tower is intentionally inside its plot; check all others
-  for (const [variant, data] of buildingsByVariant) {
-    if (data.isOurTower) continue;
+  for (const [, data] of buildingsByVariant) {
     const count = data.positions.length / 3;
     for (let i = 0; i < count; i++) {
+      if (data.styles[i] === 'our_highrise') continue;
       const x = data.positions[i * 3], z = data.positions[i * 3 + 2];
       const sx = data.scales[i * 3], sz = data.scales[i * 3 + 2];
       if (buildingIntersectsKeepOut(x, z, sx, sz)) console.error('ASSERTION FAILED: Building intersects keep-out zone!', { x, z, sx, sz });
@@ -1032,17 +891,46 @@ function createCity() {
   const buildingInstancedMeshes = [];
   const dummy = new THREE.Object3D();
 
-  const acGeo = new THREE.BoxGeometry(1, 1, 1);
-  const waterTowerGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
-  const antennaGeo = new THREE.CylinderGeometry(0.5, 0.25, 1, 6);
-  const parapetWall = 0.015;
-  const parapetGeo = BufferGeometryUtils.mergeBufferGeometries([
-    new THREE.BoxGeometry(1, 1, parapetWall).translate(0, 0, 0.5 - parapetWall / 2),
-    new THREE.BoxGeometry(1, 1, parapetWall).translate(0, 0, -0.5 + parapetWall / 2),
-    new THREE.BoxGeometry(parapetWall, 1, 1).translate(0.5 - parapetWall / 2, 0, 0),
-    new THREE.BoxGeometry(parapetWall, 1, 1).translate(-0.5 + parapetWall / 2, 0, 0)
-  ], false);
+  const detailGeos = [
+    new THREE.BoxGeometry(1, 1, 1),          // 0 AC unit
+    buildWaterTowerGeometry(),               // 1 residential water tower
+    new THREE.CylinderGeometry(0.5, 0.25, 1, 6), // 2 antenna
+    buildParapetGeometry(),                  // 3 shopfront parapet
+    buildCrownGeometry(),                    // 4 office mechanical crown
+    buildPenthouseGeometry()                 // 5 mixed-use rooftop penthouse
+  ];
+  const detailScales = [
+    { w: 2, h: 1, d: 2 }, { w: 5, h: 5, d: 5 }, { w: 0.2, h: 8, d: 0.2 },
+    { w: 1, h: 1.2, d: 1 }, { w: 1, h: 4, d: 1 }, { w: 1, h: 3.4, d: 1 }
+  ];
   const roofDetailMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.8 });
+  const balconyMat = new THREE.MeshStandardMaterial({ color: 0x9a9188, roughness: 0.9 });
+  const awningMat = new THREE.MeshStandardMaterial({ color: 0x5a2a24, roughness: 0.82 });
+  const baseBandMats = {};
+  for (const style of ASSETS.BUILDING_STYLES) {
+    const tex = baseBandTextures[style.baseBand];
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex.map, emissiveMap: tex.emissiveMap, emissive: 0xffc78b,
+      emissiveIntensity: 1.45, roughness: 0.78, metalness: 0.04
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#if defined(USE_MAP) && defined(USE_INSTANCING)
+          vec3 bandSize = vec3(
+            length(instanceMatrix[0].xyz),
+            length(instanceMatrix[1].xyz),
+            length(instanceMatrix[2].xyz)
+          );
+          float bandWidth = mix(bandSize.x, bandSize.z, abs(objectNormal.x));
+          vMapUv *= vec2(bandWidth / 6.0, 1.0);
+          vEmissiveMapUv *= vec2(bandWidth / 6.0, 1.0);
+        #endif
+        #include <project_vertex>`
+      );
+    };
+    baseBandMats[style.id] = mat;
+  }
 
   for (const [variant, data] of buildingsByVariant) {
     const count = data.positions.length / 3; if (count === 0) continue;
@@ -1051,13 +939,15 @@ function createCity() {
     const buildingGeo = new THREE.BoxGeometry(1, 1, 1);
     const facadeTex = facadeTextures[variant].map;
     const emissiveTex = facadeTextures[variant].emissiveMap;
+    const glassFacade = variant === 2 || variant === 7;
+    const concreteFacade = variant === 1 || variant === 6;
     const buildingMat = new THREE.MeshStandardMaterial({
       map: facadeTex,
       emissiveMap: emissiveTex,
       emissive: 0xffc78b,
-      emissiveIntensity: 1.35,
-      roughness: variant % 4 === 2 ? 0.32 : 0.78,
-      metalness: variant % 4 === 2 ? 0.28 : 0.04,
+      emissiveIntensity: 0.7,
+      roughness: glassFacade ? 0.34 : (concreteFacade ? 0.72 : 0.86),
+      metalness: glassFacade ? 0.26 : 0.04,
       color: 0xffffff
     });
     buildingMat.onBeforeCompile = (shader) => {
@@ -1070,8 +960,8 @@ function createCity() {
             length(instanceMatrix[2].xyz)
           );
           float facadeWidth = mix(facadeSize.x, facadeSize.z, abs(objectNormal.x));
-          vMapUv *= vec2(facadeWidth / 5.12, facadeSize.y / 6.4);
-          vEmissiveMapUv *= vec2(facadeWidth / 5.12, facadeSize.y / 6.4);
+          vMapUv *= vec2(facadeWidth / ${FACADE_TILE_WORLD_W.toFixed(2)}, facadeSize.y / ${FACADE_TILE_WORLD_H.toFixed(2)});
+          vEmissiveMapUv *= vec2(facadeWidth / ${FACADE_TILE_WORLD_W.toFixed(2)}, facadeSize.y / ${FACADE_TILE_WORLD_H.toFixed(2)});
         #endif
         #include <project_vertex>`
       );
@@ -1088,16 +978,13 @@ function createCity() {
     roofMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); roofMesh.castShadow = true;
     cityGroup.add(roofMesh);
 
-    const detailCounts = [0, 0, 0, 0];
-    for (let i = 0; i < count; i++) if (data.roofDetails[i * 6] === 1) detailCounts[data.roofTypes[i]]++;
+    const detailCounts = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < count; i++) {
+      if (data.roofDetails[i * 6] === 1 && data.roofTypes[i] >= 0) detailCounts[data.roofTypes[i]]++;
+    }
 
     const detailMeshes = [];
-    const detailGeos = [acGeo, waterTowerGeo, antennaGeo, parapetGeo];
-    const detailScales = [
-      { w: 2, h: 1, d: 2 }, { w: 3, h: 4, d: 3 }, { w: 0.2, h: 8, d: 0.2 }, { w: 1, h: 1.5, d: 1 }
-    ];
-
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < detailGeos.length; t++) {
       if (detailCounts[t] > 0) {
         const dm = new THREE.InstancedMesh(detailGeos[t], roofDetailMat, detailCounts[t]);
         dm.instanceMatrix.setUsage(THREE.DynamicDrawUsage); dm.castShadow = true; cityGroup.add(dm);
@@ -1117,15 +1004,27 @@ function createCity() {
       roofMesh.setMatrixAt(i, dummy.matrix);
 
       const rd = data.roofDetails.slice(i * 6, i * 6 + 6);
-      if (rd[0] === 1) {
-        const dtype = data.roofTypes[i]; const dm = detailMeshes[dtype].mesh;
+      const dtype = data.roofTypes[i];
+      if (rd[0] === 1 && dtype >= 0) {
+        const dm = detailMeshes[dtype].mesh;
         if (dm) {
           const ds = detailScales[dtype];
-          const detailX = dtype === 3 ? 0 : rd[4];
-          const detailZ = dtype === 3 ? 0 : rd[5];
-          dummy.position.set(x + detailX, h + 0.16 + ds.h / 2, z + detailZ);
-          if (dtype === 3) dummy.scale.set(sx * 0.8, ds.h, sz * 0.8);
-          else dummy.scale.set(ds.w, ds.h, ds.d);
+          if (dtype === 3) {
+            dummy.position.set(x, h + 0.16 + ds.h / 2, z);
+            dummy.scale.set(sx * 0.94, ds.h, sz * 0.94);
+          } else if (dtype === 0 || dtype === 2) {
+            dummy.position.set(x + rd[4], h + 0.16 + ds.h / 2, z + rd[5]);
+            dummy.scale.set(ds.w, ds.h, ds.d);
+          } else if (dtype === 4) {
+            dummy.position.set(x, h + 0.16, z);
+            dummy.scale.set(sx * 0.55, ds.h, sz * 0.55);
+          } else if (dtype === 5) {
+            dummy.position.set(x, h + 0.16, z);
+            dummy.scale.set(sx * 0.5, ds.h, sz * 0.5);
+          } else {
+            dummy.position.set(x + rd[4], h + 0.16, z + rd[5]);
+            dummy.scale.set(ds.w, ds.h, ds.d);
+          }
           dummy.updateMatrix(); dm.setMatrixAt(detailMeshes[dtype].idx, dummy.matrix);
           detailMeshes[dtype].idx++;
         }
@@ -1136,7 +1035,107 @@ function createCity() {
     buildingInstancedMeshes.push({ buildingMesh, roofMesh, detailMeshes });
   }
 
-  cityGroup.userData = { roads, sidewalks, laneMarkings, crosswalks, gridLines, buildingInstancedMeshes, lampPositions, ourTower, ourPlot: OUR_BUILDING_PLOT };
+  // ---- Style detail layers: storefront bands, awnings, balconies ----
+  const plotCenterZ = (OUR_BUILDING_PLOT.minZ + OUR_BUILDING_PLOT.maxZ) / 2;
+  for (const style of ASSETS.BUILDING_STYLES) {
+    const items = styleBuildings[style.id];
+    if (items.length === 0) continue;
+    const baseGeo = buildBaseBandGeometry(style.baseHeight);
+    const baseMesh = new THREE.InstancedMesh(baseGeo, baseBandMats[style.id], items.length);
+    baseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    baseMesh.castShadow = false; baseMesh.receiveShadow = true;
+    for (let i = 0; i < items.length; i++) {
+      const b = items[i];
+      dummy.position.set(b.x, 0.02, b.z);
+      dummy.scale.set(b.w + 0.14, 1, b.d + 0.14);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      baseMesh.setMatrixAt(i, dummy.matrix);
+    }
+    baseMesh.instanceMatrix.needsUpdate = true;
+    cityGroup.add(baseMesh);
+
+    if (style.awnings) {
+      // Awnings protrude a fixed ~1 m from the facade, so each is built at the
+      // building's real footprint and all of them are merged into one mesh.
+      const awningGeos = [];
+      for (const b of items) {
+        const geo = buildAwningGeometry(style.baseHeight, b.w + 0.14, b.d + 0.14);
+        dummy.position.set(b.x, 0.02, b.z);
+        dummy.scale.set(1, 1, 1);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        geo.applyMatrix4(dummy.matrix);
+        awningGeos.push(geo);
+      }
+      const awningMesh = new THREE.Mesh(BufferGeometryUtils.mergeBufferGeometries(awningGeos, false), awningMat);
+      awningMesh.castShadow = false; awningMesh.receiveShadow = true;
+      cityGroup.add(awningMesh);
+    }
+  }
+
+  const balconyItems = [];
+  for (const b of styleBuildings.residential) {
+    if (b.h < 14) continue;
+    const faceZ = b.z > plotCenterZ ? -1 : 1;
+    for (let level = 0; level < 3; level++) {
+      balconyItems.push({
+        x: b.x,
+        y: b.h * (0.36 + level * 0.2),
+        z: b.z + faceZ * (b.d / 2 + 0.55),
+        w: b.w * 0.72,
+        faceZ
+      });
+    }
+  }
+  if (balconyItems.length > 0) {
+    const balconyGeo = buildBalconyBandGeometry();
+    const balconyMesh = new THREE.InstancedMesh(balconyGeo, balconyMat, balconyItems.length);
+    balconyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    balconyMesh.castShadow = false; balconyMesh.receiveShadow = true;
+    for (let i = 0; i < balconyItems.length; i++) {
+      const b = balconyItems[i];
+      dummy.position.set(b.x, b.y, b.z);
+      dummy.scale.set(b.w, 1, 1);
+      dummy.rotation.set(0, b.faceZ === -1 ? Math.PI : 0, 0);
+      dummy.updateMatrix();
+      balconyMesh.setMatrixAt(i, dummy.matrix);
+    }
+    balconyMesh.instanceMatrix.needsUpdate = true;
+    cityGroup.add(balconyMesh);
+  }
+
+  // Distant skyline: a low-detail silhouette ring beyond the playable city so
+  // the horizon reads as a metropolis instead of an empty fog bank.
+  {
+    const skylineCount = 46;
+    const skylineGeo = new THREE.BoxGeometry(1, 1, 1);
+    const skylineMat = new THREE.MeshBasicMaterial({ map: skylineTexture, color: 0x3e4a56, fog: true });
+    const skyline = new THREE.InstancedMesh(skylineGeo, skylineMat, skylineCount);
+    const skylineDummy = new THREE.Object3D();
+    for (let i = 0; i < skylineCount; i++) {
+      const angle = (i / skylineCount) * Math.PI * 2 + randFloat(-0.05, 0.05);
+      const radius = randFloat(280, 380);
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const w = randFloat(14, 34);
+      const d = randFloat(14, 30);
+      const h = randFloat(20, 70);
+      skylineDummy.position.set(x, h / 2, z);
+      skylineDummy.scale.set(w, h, d);
+      skylineDummy.rotation.set(0, randFloat(0, Math.PI), 0);
+      skylineDummy.updateMatrix();
+      skyline.setMatrixAt(i, skylineDummy.matrix);
+    }
+    skyline.instanceMatrix.needsUpdate = true;
+    cityGroup.add(skyline);
+  }
+
+  cityGroup.userData = {
+    roads, sidewalks, laneMarkings, crosswalks, gridLines, buildingInstancedMeshes,
+    lampPositions, ourTower, ourPlot: OUR_BUILDING_PLOT, styleBuildings, streetFurniture,
+    facadeVariants: buildingsByVariant, viewBuildings
+  };
 
   return cityGroup;
 }
@@ -1151,44 +1150,51 @@ function carIntersectsPlot(x, z, hw, hl) {
            z + hw <= OUR_BUILDING_PLOT.minZ || z - hw >= OUR_BUILDING_PLOT.maxZ);
 }
 
+function pickCarColor(shape) {
+  const palette = randChoice(shape.colorPalettes);
+  if (palette === 'taxi') return new THREE.Color(0xffc832);
+  if (palette === 'commercial') return new THREE.Color().setHSL(randFloat(0.08, 0.12), randFloat(0.03, 0.12), randFloat(0.64, 0.84));
+  if (palette === 'monochrome') {
+    const tone = randChoice([0.08, 0.16, 0.3, 0.62, 0.82, 0.92]);
+    return new THREE.Color().setHSL(randFloat(0.55, 0.62), randFloat(0.01, 0.05), tone);
+  }
+  if (palette === 'warm') return new THREE.Color().setHSL(randFloat(0.02, 0.1), randFloat(0.55, 0.82), randFloat(0.34, 0.54));
+  if (palette === 'dark') return new THREE.Color().setHSL(randFloat(0.55, 0.68), randFloat(0.28, 0.52), randFloat(0.12, 0.26));
+  return new THREE.Color().setHSL(randFloat(0, 1), randFloat(0.62, 0.9), randFloat(0.4, 0.58));
+}
+
 function createCars(cityData) {
   const { roads } = cityData.userData;
-  const numCars = randInt(40, 52);
+  const numCars = randInt(44, 56);
   carCount = numCars;
 
+  const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
+  const plotCenterZ = (OUR_BUILDING_PLOT.minZ + OUR_BUILDING_PLOT.maxZ) / 2;
+
   // Put one of every registry car type on the first road far enough ahead of
-  // the tower to be visible from floor 25. The remaining traffic is distributed
-  // across the whole city instead of starting exclusively at the map edges.
+  // the tower to be visible from floor 25. The seven showcase cars are spread
+  // across the centre of the view, alternating direction/lane so their shapes
+  // read clearly instead of stacking into one blob.
   const forwardHorizontalRoads = roads
-    .filter((road) => road.type === 'h' && road.y >= OUR_BUILDING_PLOT.maxZ + 55)
+    .filter((road) => road.type === 'h' && road.y >= OUR_BUILDING_PLOT.maxZ + 50)
     .sort((a, b) => a.y - b.y);
   const showcaseRoad = forwardHorizontalRoads[0] || roads.find((road) => road.type === 'h') || randChoice(roads);
+  const nearRoads = roads.filter((road) => {
+    const coord = road.type === 'h' ? road.y : road.x;
+    const center = road.type === 'h' ? plotCenterZ : plotCenterX;
+    return Math.abs(coord - center) < 135;
+  });
 
   // Group cars by registry type for instancing
   const carsByShape = new Map();
+  const showcaseCount = ASSETS.CAR_TYPES.length;
   for (let i = 0; i < numCars; i++) {
-    const isShowcase = i < ASSETS.CAR_TYPES.length;
+    const isShowcase = i < showcaseCount;
     const shape = isShowcase ? ASSETS.CAR_TYPES[i] : randChoice(ASSETS.CAR_TYPES);
     const length = randFloat(...shape.length);
     const width = randFloat(...shape.width);
     const height = randFloat(...shape.height);
-    const cabinLength = length * shape.cabinRatio;
-    const cabinHeight = height * shape.cabinHeightRatio;
-    const bodyHeight = height - cabinHeight;
-    const cabinWidth = width * 0.85;
-
-    // Color palettes from the asset definition
-    const palette = randChoice(shape.colorPalettes);
-    let bodyColor;
-    if (palette === 'taxi') bodyColor = new THREE.Color(0xffc832); // yellow taxi
-    else if (palette === 'commercial') bodyColor = new THREE.Color().setHSL(randFloat(0, 1), randFloat(0.05, 0.2), randFloat(0.6, 0.8));
-    else {
-      const colorType = randInt(0, 3);
-      if (colorType === 0) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.4, 0.8), randFloat(0.25, 0.45));
-      else if (colorType === 1) bodyColor = new THREE.Color().setHSL(randFloat(20, 50), randFloat(0.3, 0.6), randFloat(0.3, 0.5));
-      else if (colorType === 2) bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.1, 0.3), randFloat(0.15, 0.35));
-      else bodyColor = new THREE.Color().setHSL(rand(), randFloat(0.6, 0.9), randFloat(0.35, 0.55));
-    }
+    const bodyColor = pickCarColor(shape);
 
     // Pick a road and clamp the lane so the car NEVER enters our building plot.
     // Roads run on grid lines between blocks; a car on road at coordinate c with
@@ -1198,116 +1204,71 @@ function createCars(cityData) {
     let road, x, z, rotation, dir, roadType, roadCoord, laneOffset;
     let attempts = 0;
     do {
-      road = isShowcase ? showcaseRoad : randChoice(roads);
-      const maxLane = ROAD_WIDTH / 2 - width / 2 - 0.3;
-      laneOffset = randFloat(-maxLane, maxLane);
-      if (road.type === 'h') {
-        dir = randChoice([1, -1]);
-        const showcaseX = -39 + (ASSETS.CAR_TYPES.length > 1 ? i * 78 / (ASSETS.CAR_TYPES.length - 1) : 0);
-        x = isShowcase ? showcaseX + randFloat(-2, 2) : randFloat(-CITY_EXTENT / 2 + 10, CITY_EXTENT / 2 - 10);
-        z = road.y + laneOffset;
-        rotation = dir === 1 ? 0 : Math.PI; roadType = 'h'; roadCoord = road.y;
+      road = isShowcase ? showcaseRoad : (nearRoads.length > 0 && rand() < 0.6 ? randChoice(nearRoads) : randChoice(roads));
+      const maxLane = Math.max(0.35, ROAD_WIDTH / 2 - width / 2 - 0.3);
+      if (isShowcase) {
+        dir = i % 2 === 0 ? 1 : -1;
+        laneOffset = dir * randFloat(Math.min(1.0, maxLane * 0.45), maxLane);
       } else {
         dir = randChoice([1, -1]);
+        laneOffset = randFloat(-maxLane, maxLane);
+      }
+      if (road.type === 'h') {
+        const showcaseX = plotCenterX - 23 + (showcaseCount > 1 ? i * 46 / (showcaseCount - 1) : 0);
+        x = isShowcase ? showcaseX + randFloat(-1.2, 1.2) : randFloat(-CITY_EXTENT / 2 + 10, CITY_EXTENT / 2 - 10);
+        z = road.y + laneOffset;
+        // Geometry points +Z; rotate so the nose follows travel direction.
+        rotation = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+        roadType = 'h'; roadCoord = road.y;
+      } else {
         z = randFloat(-CITY_EXTENT / 2 + 10, CITY_EXTENT / 2 - 10);
         x = road.x + laneOffset;
-        rotation = dir === 1 ? -Math.PI/2 : Math.PI/2; roadType = 'v'; roadCoord = road.x;
+        rotation = dir === 1 ? 0 : Math.PI;
+        roadType = 'v'; roadCoord = road.x;
       }
       attempts++;
-    } while (carIntersectsPlot(x, z, width / 2, length / 2) && attempts < 10);
-    if (carIntersectsPlot(x, z, width / 2, length / 2)) continue; // safety: never spawn inside plot
+    } while (
+      carIntersectsPlot(
+        x, z,
+        road.type === 'h' ? width / 2 : length / 2,
+        road.type === 'h' ? length / 2 : width / 2
+      ) && attempts < 10
+    );
+    // Safety: never spawn inside the plot (extents are oriented by road axis).
+    const halfX = road.type === 'h' ? length / 2 : width / 2;
+    const halfZ = road.type === 'h' ? width / 2 : length / 2;
+    if (carIntersectsPlot(x, z, halfZ, halfX)) continue;
     const speed = randFloat(4, 14);
 
     if (!carsByShape.has(shape.id)) carsByShape.set(shape.id, []);
-    carsByShape.get(shape.id).push({ length, width, height, bodyHeight, cabinHeight, cabinWidth, cabinLength, x, z, rotation, dir, roadType, roadCoord, laneOffset, speed, bodyColor, shape: shape.id, wheelRadius: shape.wheelRadius, wheelWidth: shape.wheelWidth });
+    carsByShape.get(shape.id).push({
+      length, width, height, x, z, rotation, dir, roadType, roadCoord, laneOffset,
+      speed, bodyColor, shape: shape.id, type: shape.id,
+      wheelRadius: shape.wheelRadius, wheelWidth: shape.wheelWidth
+    });
     assetCounts.carTypes[shape.id]++;
   }
 
   const carGroup = new THREE.Group();
   const dummy = new THREE.Object3D();
-  const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.8 });
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xffffee });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
-  // Car glass: standard transparent material — transmission > 0 would add these
-  // windows to the (full-screen re-render) transmission pass for no visible gain.
-  const windowMat = new THREE.MeshStandardMaterial({ color: 0x223344, metalness: 0.1, roughness: 0.15, transparent: true, opacity: 0.6 });
+  const carMaterials = createCarMaterials();
 
-  for (const [shapeName, cars] of carsByShape) {
+  for (const [shapeId, cars] of carsByShape) {
     const count = cars.length;
     if (count === 0) continue;
+    const typeDef = ASSETS.CAR_TYPES.find((t) => t.id === shapeId);
+    const { bodyGeo, partsGeo, partKeys, baseDims } = buildCarGeometry(typeDef);
 
-    // Use first car's dimensions as base for geometry (approximate)
-    // Actually we need per-instance scaling, so use unit cube and scale via matrix
-    // But different shapes have different proportions... Use 5 separate InstancedMeshes per shape
-    // Each with merged body+windows geometry, scaled per instance
-
-    // Build a representative geometry for this shape type (using average dims)
-    const avgL = cars.reduce((s, c) => s + c.length, 0) / count;
-    const avgW = cars.reduce((s, c) => s + c.width, 0) / count;
-    const avgH = cars.reduce((s, c) => s + c.height, 0) / count;
-    const avgBodyH = cars.reduce((s, c) => s + c.bodyHeight, 0) / count;
-    const avgCabinH = cars.reduce((s, c) => s + c.cabinHeight, 0) / count;
-    const avgCabinW = cars.reduce((s, c) => s + c.cabinWidth, 0) / count;
-    const avgCabinL = cars.reduce((s, c) => s + c.cabinLength, 0) / count;
-
-    const bodyGeo = new THREE.BoxGeometry(avgW, avgBodyH, avgL); bodyGeo.translate(0, avgBodyH/2, 0);
-    let cabinGeo;
-    if (shapeName === 'suv' || shapeName === 'van' || shapeName === 'small_truck') {
-      cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
-    } else if (shapeName === 'coupe') {
-      cabinGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.9, avgCabinL * 0.9); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.1);
-    } else {
-      cabinGeo = new THREE.BoxGeometry(avgCabinW, avgCabinH, avgCabinL); cabinGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
-    }
-    const windowGeo = new THREE.BoxGeometry(avgCabinW * 0.9, avgCabinH * 0.75, avgCabinL * 0.9); windowGeo.translate(0, avgBodyH + avgCabinH/2, -avgL * 0.05);
-    // Wheel size from the asset registry (average of this group)
-    const wheelRadius = cars.reduce((s, c) => s + c.wheelRadius, 0) / count;
-    const wheelWidth = cars.reduce((s, c) => s + c.wheelWidth, 0) / count;
-    const wheelGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 12);
-    const wheelPositions = [[-avgW/2 - 0.05, wheelRadius, avgL/2 - 0.6], [avgW/2 + 0.05, wheelRadius, avgL/2 - 0.6], [-avgW/2 - 0.05, wheelRadius, -avgL/2 + 0.6], [avgW/2 + 0.05, wheelRadius, -avgL/2 + 0.6]];
-    const wheelGeos = wheelPositions.map(([wx, wy, wz]) => { const g = wheelGeo.clone(); g.translate(wx, wy, wz); g.rotateZ(Math.PI/2); return g; });
-    const wheelsMerged = BufferGeometryUtils.mergeBufferGeometries(wheelGeos, false);
-
-    const lightGeo = new THREE.BoxGeometry(1, 1, 1);
-    const hlGeo = lightGeo.clone(); hlGeo.scale(0.22, 0.12, 0.1); hlGeo.translate(-avgW/2 - 0.01, avgH * 0.4, avgL/2);
-    const hlGeo2 = lightGeo.clone(); hlGeo2.scale(0.22, 0.12, 0.1); hlGeo2.translate(avgW/2 + 0.01, avgH * 0.4, avgL/2);
-    const tlGeo = lightGeo.clone(); tlGeo.scale(0.3, 0.18, 0.05); tlGeo.translate(-avgW/2 - 0.01, avgH * 0.4, -avgL/2);
-    const tlGeo2 = lightGeo.clone(); tlGeo2.scale(0.3, 0.18, 0.05); tlGeo2.translate(avgW/2 + 0.01, avgH * 0.4, -avgL/2);
-    const headlightsMerged = BufferGeometryUtils.mergeBufferGeometries([hlGeo, hlGeo2], false);
-    const taillightsMerged = BufferGeometryUtils.mergeBufferGeometries([tlGeo, tlGeo2], false);
-
-    // Materials - use single body material with vertex colors? No, use per-instance color via instanceColor
-    const bodyMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.38, metalness: 0.18, clearcoat: 0.75, clearcoatRoughness: 0.16 });
-    const typeDetails = [];
-    if (shapeName === 'taxi') {
-      const signGeo = new THREE.BoxGeometry(0.55, 0.18, 0.24);
-      signGeo.translate(0, avgH + 0.09, -avgL * 0.05);
-      typeDetails.push(signGeo);
-    } else if (shapeName === 'small_truck') {
-      const cargoGeo = new THREE.BoxGeometry(avgW * 0.95, avgH * 0.52, avgL * 0.5);
-      cargoGeo.translate(0, avgBodyH + avgH * 0.26, -avgL * 0.23);
-      typeDetails.push(cargoGeo);
-    }
-    const bodyGeoMerged = BufferGeometryUtils.mergeBufferGeometries([bodyGeo, cabinGeo, ...typeDetails], false);
-    bodyGeoMerged.computeBoundingSphere();
-    bodyGeoMerged.computeBoundingBox();
-    const bodyMesh = new THREE.InstancedMesh(bodyGeoMerged, bodyMat, count);
+    const bodyMesh = new THREE.InstancedMesh(bodyGeo, carMaterials.body, count);
     bodyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); bodyMesh.receiveShadow = true;
     // Moving objects do not cast shadows: the shadow map is rendered once (static),
     // so a moving caster would leave a frozen shadow behind.
     bodyMesh.castShadow = false;
     carGroup.add(bodyMesh);
 
-    // Windows + wheels + lights merged into ONE InstancedMesh with 4 material groups:
-    // one instanceMatrix to update per car (instead of 4), and 4 fewer draw calls per shape.
-    windowGeo.computeBoundingSphere(); windowGeo.computeBoundingBox();
-    wheelsMerged.computeBoundingSphere(); wheelsMerged.computeBoundingBox();
-    headlightsMerged.computeBoundingSphere(); headlightsMerged.computeBoundingBox();
-    taillightsMerged.computeBoundingSphere(); taillightsMerged.computeBoundingBox();
-    const partsGeoMerged = BufferGeometryUtils.mergeBufferGeometries(
-      [windowGeo, wheelsMerged, headlightsMerged, taillightsMerged], true);
-    partsGeoMerged.computeBoundingSphere(); partsGeoMerged.computeBoundingBox();
-    const partsMesh = new THREE.InstancedMesh(partsGeoMerged, [windowMat, wheelMat, headlightMat, taillightMat], count);
+    // Windows/wheels/lights/shadow/cargo merged into ONE InstancedMesh with
+    // material groups: one instanceMatrix to update per car.
+    const partsMesh = new THREE.InstancedMesh(partsGeo, partKeys.map((key) => carMaterials[key]), count);
     partsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); partsMesh.castShadow = false;
     carGroup.add(partsMesh);
 
@@ -1322,10 +1283,9 @@ function createCars(cityData) {
     // Set matrices
     for (let i = 0; i < count; i++) {
       const c = cars[i];
-      // Scale from average to actual
-      const sx = c.width / avgW;
-      const sy = c.height / avgH;
-      const sz = c.length / avgL;
+      const sx = c.width / baseDims.W;
+      const sy = c.height / baseDims.H;
+      const sz = c.length / baseDims.L;
 
       dummy.position.set(c.x, 0.1, c.z);
       dummy.rotation.set(0, c.rotation, 0);
@@ -1349,32 +1309,51 @@ function createCars(cityData) {
 // ============================================================================
 // Pedestrians (InstancedMesh per PEDESTRIAN_TYPES registry entry)
 // ============================================================================
+function pedestrianBase(typeDef) {
+  const height = typeDef.height * typeDef.scale;
+  return {
+    height,
+    bodyH: height * typeDef.bodyRatio,
+    legL: height * (1 - typeDef.bodyRatio),
+    bodyW: 0.4 * (height / 1.75),
+    bodyD: 0.25 * (height / 1.75)
+  };
+}
+
 function createPedestrians(cityData) {
   const { sidewalks } = cityData.userData;
-  const numPeds = randInt(48, 64);
+  const numPeds = randInt(52, 68);
   personCount = numPeds;
 
   const pedGroup = new THREE.Group();
   const dummy = new THREE.Object3D();
-
-  // Pedestrian archetypes from the ASSETS registry
   const pedTypes = ASSETS.PEDESTRIAN_TYPES;
+  const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
 
-  // Group by type. The first four pedestrians are one of each registry type
-  // on a visible sidewalk ahead of the tower, so the scale variations read in
-  // the high-rise view instead of being lost in a distant random crowd.
-  const showcaseSidewalk = sidewalks.find((sw) => sw.type === 'h' && sw.y >= OUR_BUILDING_PLOT.maxZ + 45) || randChoice(sidewalks);
+  // Group by type. Every (type, variation) pair is showcased on one visible
+  // sidewalk ahead of the tower, so height, clothing and accessory variants read
+  // in the high-rise view instead of being lost in the crowd.
+  const showcaseCombos = [];
+  for (const type of pedTypes) {
+    for (const variation of type.variations) showcaseCombos.push({ type, variation });
+  }
+  const showcaseSidewalk = sidewalks.find((sw) => sw.type === 'h' && sw.y >= OUR_BUILDING_PLOT.maxZ + 45)
+    || sidewalks.find((sw) => sw.type === 'h')
+    || randChoice(sidewalks);
   const pedsByType = new Map();
+  const showcaseCount = showcaseCombos.length;
   for (let i = 0; i < numPeds; i++) {
-    const isShowcase = i < pedTypes.length;
-    const type = isShowcase ? pedTypes[i] : randChoice(pedTypes);
-    const variation = randChoice(type.variations);
-    const height = type.height * randFloat(0.9, 1.1) * type.scale;
-    const bodyHeight = height * type.bodyRatio;
-    const legLength = height * (1 - type.bodyRatio);
-    const bodyWidth = 0.4 * (height / 1.75);
-    const bodyDepth = 0.25 * (height / 1.75);
-    const headRadius = 0.11 * (height / 1.75);
+    const isShowcase = i < showcaseCount;
+    const showcase = isShowcase ? showcaseCombos[i] : null;
+    const type = showcase ? showcase.type : randChoice(pedTypes);
+    const base = pedestrianBase(type);
+    const variation = showcase ? showcase.variation : randChoice(type.variations);
+    const height = base.height * randFloat(0.9, 1.1);
+    const scale = height / base.height;
+    let bulk = type.bulk;
+    if (variation === 'winter') bulk *= 1.1;
+    else if (variation === 'business') bulk *= 0.95;
+    else if (variation === 'construction') bulk *= 1.06;
 
     // Variation-tinted clothing colors
     let clothingColor;
@@ -1382,15 +1361,17 @@ function createPedestrians(cityData) {
     else if (variation === 'business') clothingColor = new THREE.Color().setHSL(randFloat(0.55, 0.75), randFloat(0.1, 0.3), randFloat(0.15, 0.3));
     else if (variation === 'winter') clothingColor = new THREE.Color().setHSL(randFloat(0.5, 0.9), randFloat(0.05, 0.2), randFloat(0.2, 0.4));
     else if (variation === 'delivery' || variation === 'maintenance') clothingColor = new THREE.Color().setHSL(0.6, 0.5, 0.4);
+    else if (variation === 'school') clothingColor = new THREE.Color().setHSL(randFloat(0.55, 0.65), randFloat(0.4, 0.65), randFloat(0.25, 0.4));
     else clothingColor = new THREE.Color().setHSL(rand(), randFloat(0.2, 0.7), randFloat(0.15, 0.55));
     const skinColor = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.3, 0.7), randFloat(0.35, 0.75));
+    const hairColor = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.2, 0.6), randFloat(0.1, 0.3));
 
     const sw = isShowcase ? showcaseSidewalk : randChoice(sidewalks);
     let x, z, walkDirX, walkDirZ;
     if (sw.type === 'h') {
-      const showcaseX = pedTypes.length > 1 ? -18 + i * 36 / (pedTypes.length - 1) : 0;
-      x = isShowcase ? showcaseX + randFloat(-1.5, 1.5) : randFloat(-CITY_EXTENT/2, CITY_EXTENT/2);
-      z = sw.y; walkDirX = randChoice([-1, 1]); walkDirZ = 0;
+      const showcaseX = plotCenterX - 22 + i * 5;
+      x = isShowcase ? showcaseX + randFloat(-0.6, 0.6) : randFloat(-CITY_EXTENT/2, CITY_EXTENT/2);
+      z = sw.y; walkDirX = isShowcase ? (i % 2 === 0 ? 1 : -1) : randChoice([-1, 1]); walkDirZ = 0;
     } else {
       x = sw.x; z = randFloat(-CITY_EXTENT/2, CITY_EXTENT/2); walkDirX = 0; walkDirZ = randChoice([-1, 1]);
     }
@@ -1400,105 +1381,95 @@ function createPedestrians(cityData) {
 
     if (!pedsByType.has(type.id)) pedsByType.set(type.id, []);
     pedsByType.get(type.id).push({
-      height, bodyHeight, bodyWidth, bodyDepth, headRadius, legLength,
-      clothingColor, skinColor, x, z, walkDirX, walkDirZ, variation, type: type.id,
-      speed: randFloat(...type.speed), phase: rand() * Math.PI * 2, legPhaseOffset: rand() * Math.PI * 2
+      height, scale, bulk, base,
+      clothingColor, skinColor, hairColor, x, z, walkDirX, walkDirZ, variation, type: type.id,
+      speed: randFloat(...type.speed), phase: rand() * Math.PI * 2
     });
     assetCounts.pedestrianTypes[type.id]++;
+    assetCounts.pedestrianVariations[type.id + '/' + variation]++;
   }
 
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.7 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const pedMaterials = createPedestrianMaterials();
 
-  for (const [typeName, peds] of pedsByType) {
+  for (const [typeId, peds] of pedsByType) {
     const count = peds.length; if (count === 0) continue;
+    const typeDef = ASSETS.PEDESTRIAN_TYPES.find((t) => t.id === typeId);
+    const { clothingGeo, skinGeo, hairGeo, leftLegGeo, rightLegGeo, accessoryGeo, shadowGeo, base } = buildPedestrianGeometry(typeDef);
 
-    // Representative geometry (average adult)
-    const avgH = peds.reduce((s, p) => s + p.height, 0) / count;
-    const avgBodyH = peds.reduce((s, p) => s + p.bodyHeight, 0) / count;
-    const avgLegL = peds.reduce((s, p) => s + p.legLength, 0) / count;
-    const avgBodyW = peds.reduce((s, p) => s + p.bodyWidth, 0) / count;
-    const avgBodyD = peds.reduce((s, p) => s + p.bodyDepth, 0) / count;
-    const avgHeadR = peds.reduce((s, p) => s + p.headRadius, 0) / count;
-
-    // Clothing: torso + hips + legs + arms
-    const torsoGeo = new THREE.BoxGeometry(avgBodyW, avgBodyH * 0.6, avgBodyD); torsoGeo.translate(0, avgLegL + avgBodyH * 0.3, 0);
-    const hipsGeo = new THREE.BoxGeometry(avgBodyW * 1.1, avgBodyH * 0.15, avgBodyD * 0.9); hipsGeo.translate(0, avgLegL + avgBodyH * 0.68, 0);
-    const legGeo = new THREE.BoxGeometry(avgBodyW * 0.35, avgLegL, avgBodyD * 0.35);
-    const legGeos = [[-avgBodyW * 0.25, avgLegL/2, 0], [avgBodyW * 0.25, avgLegL/2, 0]].map(([lx, ly, lz]) => { const g = legGeo.clone(); g.translate(lx, ly, lz); return g; });
-    const armGeo = new THREE.BoxGeometry(avgBodyW * 0.2, avgBodyH * 0.5, avgBodyD * 0.2);
-    const armGeos = [[-avgBodyW * 0.65, avgLegL + avgBodyH * 0.7, 0], [avgBodyW * 0.65, avgLegL + avgBodyH * 0.7, 0]].map(([ax, ay, az]) => { const g = armGeo.clone(); g.translate(ax, ay, az); return g; });
-    const clothingMerged = BufferGeometryUtils.mergeBufferGeometries([torsoGeo, hipsGeo, ...legGeos, ...armGeos], false);
-    clothingMerged.computeBoundingSphere();
-    clothingMerged.computeBoundingBox();
-
-    // Skin: head
-    const headGeo = new THREE.SphereGeometry(avgHeadR, 12, 12); headGeo.translate(0, avgLegL + avgBodyH + avgHeadR * 0.5, 0);
-    headGeo.computeBoundingSphere();
-    headGeo.computeBoundingBox();
-
-    // Hair
-    const hairGeo = new THREE.SphereGeometry(avgHeadR * 1.15, 10, 10); hairGeo.translate(0, avgLegL + avgBodyH + avgHeadR * 1.3, 0);
-    hairGeo.computeBoundingSphere();
-    hairGeo.computeBoundingBox();
-
-    // Shoes
-    const shoeGeo = new THREE.BoxGeometry(avgBodyW * 0.4, 0.05, avgBodyD * 0.5);
-    const shoeGeos = [[-avgBodyW * 0.25, 0.025, avgBodyD * 0.15], [avgBodyW * 0.25, 0.025, avgBodyD * 0.15]].map(([sx, sy, sz]) => { const g = shoeGeo.clone(); g.translate(sx, sy, sz); return g; });
-    const shoesMerged = BufferGeometryUtils.mergeBufferGeometries(shoeGeos, false);
-    shoesMerged.computeBoundingSphere();
-    shoesMerged.computeBoundingBox();
-
-    const clothingMesh = new THREE.InstancedMesh(clothingMerged, bodyMat, count);
+    const clothingMesh = new THREE.InstancedMesh(clothingGeo, pedMaterials.clothing, count);
     clothingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); clothingMesh.castShadow = false; pedGroup.add(clothingMesh);
-    const skinMesh = new THREE.InstancedMesh(headGeo, skinMat, count);
+    const skinMesh = new THREE.InstancedMesh(skinGeo, pedMaterials.skin, count);
     skinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); skinMesh.castShadow = false; pedGroup.add(skinMesh);
-    const hairMesh = new THREE.InstancedMesh(hairGeo, hairMat, count);
+    const hairMesh = new THREE.InstancedMesh(hairGeo, pedMaterials.hair, count);
     hairMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); hairMesh.castShadow = false; pedGroup.add(hairMesh);
-    const shoesMesh = new THREE.InstancedMesh(shoesMerged, shoeMat, count);
-    shoesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shoesMesh.castShadow = false; pedGroup.add(shoesMesh);
+    const leftLegMesh = new THREE.InstancedMesh(leftLegGeo, pedMaterials.leg, count);
+    leftLegMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); leftLegMesh.castShadow = false; pedGroup.add(leftLegMesh);
+    const rightLegMesh = new THREE.InstancedMesh(rightLegGeo, pedMaterials.leg, count);
+    rightLegMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); rightLegMesh.castShadow = false; pedGroup.add(rightLegMesh);
+    const accessoryMesh = accessoryGeo ? new THREE.InstancedMesh(accessoryGeo, pedMaterials.accessory, count) : null;
+    if (accessoryMesh) {
+      accessoryMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); accessoryMesh.castShadow = false; pedGroup.add(accessoryMesh);
+    }
+    const shadowMesh = new THREE.InstancedMesh(shadowGeo, pedMaterials.shadow, count);
+    shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shadowMesh.castShadow = false; pedGroup.add(shadowMesh);
 
     // Instance colors
     const clothingColorArray = new Float32Array(count * 3);
     const skinColorArray = new Float32Array(count * 3);
     const hairColorArray = new Float32Array(count * 3);
+    const legColorArray = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const c = peds[i].clothingColor; const s = peds[i].skinColor;
-      const h = new THREE.Color().setHSL(randFloat(0.02, 0.12), randFloat(0.2, 0.6), randFloat(0.1, 0.3));
+      const c = peds[i].clothingColor; const s = peds[i].skinColor; const h = peds[i].hairColor;
       clothingColorArray[i*3]=c.r; clothingColorArray[i*3+1]=c.g; clothingColorArray[i*3+2]=c.b;
       skinColorArray[i*3]=s.r; skinColorArray[i*3+1]=s.g; skinColorArray[i*3+2]=s.b;
       hairColorArray[i*3]=h.r; hairColorArray[i*3+1]=h.g; hairColorArray[i*3+2]=h.b;
+      legColorArray[i*3]=c.r; legColorArray[i*3+1]=c.g; legColorArray[i*3+2]=c.b;
     }
     clothingMesh.instanceColor = new THREE.InstancedBufferAttribute(clothingColorArray, 3);
     skinMesh.instanceColor = new THREE.InstancedBufferAttribute(skinColorArray, 3);
     hairMesh.instanceColor = new THREE.InstancedBufferAttribute(hairColorArray, 3);
+    leftLegMesh.instanceColor = new THREE.InstancedBufferAttribute(legColorArray, 3);
+    rightLegMesh.instanceColor = new THREE.InstancedBufferAttribute(legColorArray, 3);
 
-    // Set initial matrices
     for (let i = 0; i < count; i++) {
       const p = peds[i];
-      const sx = p.bodyWidth / avgBodyW;
-      const sy = p.height / avgH;
-      const sz = p.bodyDepth / avgBodyD;
+      const heading = Math.atan2(p.walkDirX, p.walkDirZ);
+      const bodyScale = p.scale;
+      const widthScale = p.scale * p.bulk;
 
       dummy.position.set(p.x, 0.11, p.z);
-      dummy.rotation.set(0, Math.atan2(p.walkDirX, p.walkDirZ), 0);
-      dummy.scale.set(sx, sy, sz);
+      dummy.rotation.set(0, heading, 0);
+      dummy.scale.set(widthScale, bodyScale, widthScale);
       dummy.updateMatrix();
-
       clothingMesh.setMatrixAt(i, dummy.matrix);
+      if (accessoryMesh) accessoryMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.scale.set(bodyScale, bodyScale, bodyScale);
+      dummy.updateMatrix();
       skinMesh.setMatrixAt(i, dummy.matrix);
       hairMesh.setMatrixAt(i, dummy.matrix);
-      shoesMesh.setMatrixAt(i, dummy.matrix);
 
-      pedAnimData.push({ clothingMesh, skinMesh, hairMesh, shoesMesh, index: i, ...p, scaleX: sx, scaleY: sy, scaleZ: sz });
+      dummy.position.set(p.x, 0.11 + base.legL * bodyScale, p.z);
+      dummy.rotation.set(0, heading, 0);
+      dummy.updateMatrix();
+      leftLegMesh.setMatrixAt(i, dummy.matrix);
+      rightLegMesh.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(p.x, 0.115, p.z);
+      dummy.rotation.set(0, heading, 0);
+      dummy.scale.set(widthScale, 1, widthScale);
+      dummy.updateMatrix();
+      shadowMesh.setMatrixAt(i, dummy.matrix);
+
+      pedAnimData.push({
+        clothingMesh, skinMesh, hairMesh, leftLegMesh, rightLegMesh, accessoryMesh, shadowMesh,
+        index: i, ...p, legLength: base.legL
+      });
     }
 
-    clothingMesh.instanceMatrix.needsUpdate = true;
-    skinMesh.instanceMatrix.needsUpdate = true;
-    hairMesh.instanceMatrix.needsUpdate = true;
-    shoesMesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [clothingMesh, skinMesh, hairMesh, leftLegMesh, rightLegMesh, accessoryMesh, shadowMesh]) {
+      if (mesh) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   personCount = pedAnimData.length;
@@ -1525,8 +1496,11 @@ function updateCars(delta) {
       car.x = car.roadCoord + car.laneOffset;
     }
     // Runtime collision guard: a car must never enter our building plot.
+    // Extents are oriented by the road axis (length along the road, width across).
     // Lane clamping at spawn guarantees this; this assert catches any regression cheaply.
-    if (carIntersectsPlot(car.x, car.z, car.width / 2, car.length / 2)) {
+    const halfX = car.roadType === 'h' ? car.length / 2 : car.width / 2;
+    const halfZ = car.roadType === 'h' ? car.width / 2 : car.length / 2;
+    if (carIntersectsPlot(car.x, car.z, halfZ, halfX)) {
       console.error('COLLISION: car entered our building plot!', { x: car.x, z: car.z, shape: car.shape });
     }
     dummy.position.set(car.x, 0.1, car.z);
@@ -1553,24 +1527,46 @@ function updatePedestrians(delta) {
     if (ped.z > bounds) ped.z = -bounds;
     if (ped.z < -bounds) ped.z = bounds;
 
-    ped.phase += delta * 10;
+    ped.phase += delta * (7 + ped.speed * 2);
     const walkCycle = ped.phase;
-    const bob = Math.sin(walkCycle * 2) * 0.025;
+    const bob = Math.sin(walkCycle * 2) * 0.022;
+    const heading = Math.atan2(ped.walkDirX, ped.walkDirZ);
+    const bodyScale = ped.scale;
+    const widthScale = ped.scale * ped.bulk;
 
     dummy.position.set(ped.x, 0.11 + bob, ped.z);
-    dummy.rotation.set(Math.cos(walkCycle) * 0.01, Math.atan2(ped.walkDirX, ped.walkDirZ), Math.sin(walkCycle) * 0.015);
-    dummy.scale.set(ped.scaleX, ped.scaleY, ped.scaleZ);
+    dummy.rotation.set(Math.cos(walkCycle) * 0.012, heading, Math.sin(walkCycle) * 0.018);
+    dummy.scale.set(widthScale, bodyScale, widthScale);
     dummy.updateMatrix();
-
     ped.clothingMesh.setMatrixAt(ped.index, dummy.matrix);
+    if (ped.accessoryMesh) ped.accessoryMesh.setMatrixAt(ped.index, dummy.matrix);
+
+    dummy.scale.set(bodyScale, bodyScale, bodyScale);
+    dummy.updateMatrix();
     ped.skinMesh.setMatrixAt(ped.index, dummy.matrix);
     ped.hairMesh.setMatrixAt(ped.index, dummy.matrix);
-    ped.shoesMesh.setMatrixAt(ped.index, dummy.matrix);
 
-    ped.clothingMesh.instanceMatrix.needsUpdate = true;
-    ped.skinMesh.instanceMatrix.needsUpdate = true;
-    ped.hairMesh.instanceMatrix.needsUpdate = true;
-    ped.shoesMesh.instanceMatrix.needsUpdate = true;
+    // Alternating leg swing around the hip gives the crowd a readable gait.
+    const swing = Math.sin(walkCycle) * 0.45;
+    dummy.position.set(ped.x, 0.11 + ped.legLength * bodyScale + bob, ped.z);
+    dummy.rotation.set(swing, heading, 0);
+    dummy.scale.set(bodyScale, bodyScale, bodyScale);
+    dummy.updateMatrix();
+    ped.leftLegMesh.setMatrixAt(ped.index, dummy.matrix);
+
+    dummy.rotation.set(-swing, heading, 0);
+    dummy.updateMatrix();
+    ped.rightLegMesh.setMatrixAt(ped.index, dummy.matrix);
+
+    dummy.position.set(ped.x, 0.115, ped.z);
+    dummy.rotation.set(0, heading, 0);
+    dummy.scale.set(widthScale, 1, widthScale);
+    dummy.updateMatrix();
+    ped.shadowMesh.setMatrixAt(ped.index, dummy.matrix);
+
+    for (const mesh of [ped.clothingMesh, ped.skinMesh, ped.hairMesh, ped.leftLegMesh, ped.rightLegMesh, ped.accessoryMesh, ped.shadowMesh]) {
+      if (mesh) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -1681,8 +1677,9 @@ function setupMouseControls() {
 function init() {
   scene = new THREE.Scene();
   // Fade the finite street grid into the warm horizon instead of exposing a hard
-  // ground-plane edge at the far side of the city.
-  scene.fog = new THREE.Fog(0xc8aa9e, 100, 220);
+  // ground-plane edge at the far side of the city. A distant skyline ring sits
+  // inside this haze so the horizon reads as a metropolis.
+  scene.fog = new THREE.Fog(0xc9b4a6, 140, 390);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -1693,7 +1690,7 @@ function init() {
   // the 2048² shadow map ONCE instead of re-rendering all casters into it every frame.
   // (Moving cars/pedestrians have castShadow=false so they don't freeze shadows.)
   renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.18;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
 
   const CAMERA_DISTANCE_FROM_WINDOW = 0.55; const CAMERA_FOV = 70;
 
@@ -1737,14 +1734,18 @@ function init() {
   const pedGroup = createPedestrians(city); scene.add(pedGroup);
   const sky = createSky(); scene.add(sky);
 
-  const hemiLight = new THREE.HemisphereLight(0x92a0b2, 0x78695b, 1.1); scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffd8b4, 1.65);
+  const hemiLight = new THREE.HemisphereLight(0x9db4d0, 0x6b5a4a, 1.3); scene.add(hemiLight);
+  const sunLight = new THREE.DirectionalLight(0xffd8b4, 1.75);
   sunLight.position.set(-120, 170, 240).normalize(); sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 2048; sunLight.shadow.mapSize.height = 2048;
   sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 500;
   sunLight.shadow.camera.left = -220; sunLight.shadow.camera.right = 220; sunLight.shadow.camera.top = 220; sunLight.shadow.camera.bottom = -220;
   sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
-  const ambient = new THREE.AmbientLight(0xaab3bd, 0.45); scene.add(ambient);
+  // Cool sky fill from behind the camera lifts the facades we actually see at
+  // blue hour without flattening the warm sun/shadow contrast.
+  const fillLight = new THREE.DirectionalLight(0xa8c0da, 0.6);
+  fillLight.position.set(70, 95, -160); scene.add(fillLight);
+  const ambient = new THREE.AmbientLight(0xb3bcc8, 0.5); scene.add(ambient);
 
   // Street lamp point lights — keep only the few nearest lamps as real lights.
   // Every PointLight is evaluated per-fragment on every lit material in the forward
@@ -1765,9 +1766,11 @@ function init() {
   roomLight.position.set(ROOM_WORLD_X, ROOM_WORLD_Y + 2.7, ROOM_WORLD_Z - 2.2);
   scene.add(roomLight);
 
-  // Ground plane
-  const groundGeo = new THREE.PlaneGeometry(CITY_EXTENT, CITY_EXTENT);
-  repeatPlaneUv(groundGeo, CITY_EXTENT, CITY_EXTENT, 8);
+  // Ground plane extends well past the city so the distant skyline ring sits on
+  // solid ground; fog hides the far edge.
+  const GROUND_EXTENT = 1200;
+  const groundGeo = new THREE.PlaneGeometry(GROUND_EXTENT, GROUND_EXTENT);
+  repeatPlaneUv(groundGeo, GROUND_EXTENT, GROUND_EXTENT, 8);
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1.0, map: groundTexture }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.01; ground.receiveShadow = true; scene.add(ground);
 
@@ -1806,11 +1809,126 @@ function init() {
   }
   requestAnimationFrame(animate);
 
+  // ---------------------------------------------------------------------
+  // Programmatic inspection hooks used by scripts/check-variants.mjs
+  // ---------------------------------------------------------------------
+  const coverageFrustum = new THREE.Frustum();
+  const coverageMatrix = new THREE.Matrix4();
+  const coverageSphere = new THREE.Sphere();
+  function variantCoverage() {
+    camera.updateMatrixWorld();
+    coverageMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    coverageFrustum.setFromProjectionMatrix(coverageMatrix);
+    const visibleSphere = (x, y, z, radius) => {
+      coverageSphere.center.set(x, y, z);
+      coverageSphere.radius = radius;
+      return coverageFrustum.intersectsSphere(coverageSphere);
+    };
+    const cars = {};
+    for (const t of ASSETS.CAR_TYPES) cars[t.id] = { count: 0, visible: 0 };
+    for (const c of carAnimData) {
+      const entry = cars[c.type];
+      if (!entry) continue;
+      entry.count++;
+      if (visibleSphere(c.x, 0.8, c.z, 3.4)) entry.visible++;
+    }
+    const pedestrians = {};
+    for (const t of ASSETS.PEDESTRIAN_TYPES) pedestrians[t.id] = { count: 0, visible: 0 };
+    const pedestrianVariations = {};
+    for (const t of ASSETS.PEDESTRIAN_TYPES) {
+      for (const v of t.variations) pedestrianVariations[t.id + '/' + v] = { count: 0, visible: 0 };
+    }
+    for (const p of pedAnimData) {
+      const entry = pedestrians[p.type];
+      const variationEntry = pedestrianVariations[p.type + '/' + p.variation];
+      const visible = visibleSphere(p.x, 0.9, p.z, 1.4);
+      if (entry) {
+        entry.count++;
+        if (visible) entry.visible++;
+      }
+      if (variationEntry) {
+        variationEntry.count++;
+        if (visible) variationEntry.visible++;
+      }
+    }
+    const buildings = {};
+    for (const style of ASSETS.BUILDING_STYLES) {
+      const items = city.userData.styleBuildings[style.id] || [];
+      const entry = { count: items.length, visible: 0 };
+      for (const b of items) {
+        const radius = Math.hypot(b.w / 2, b.h / 2, b.d / 2);
+        if (visibleSphere(b.x, b.h / 2, b.z, radius)) entry.visible++;
+      }
+      buildings[style.id] = entry;
+    }
+    const facades = {};
+    for (let v = 0; v < FACADE_TEXTURE_VARIANTS; v++) facades[v] = { count: 0, visible: 0 };
+    for (const [variant, data] of city.userData.facadeVariants) {
+      const entry = facades[variant];
+      if (!entry) continue;
+      const count = data.positions.length / 3;
+      for (let i = 0; i < count; i++) {
+        const x = data.positions[i * 3], y = data.positions[i * 3 + 1], z = data.positions[i * 3 + 2];
+        const sx = data.scales[i * 3], sy = data.scales[i * 3 + 1], sz = data.scales[i * 3 + 2];
+        entry.count++;
+        if (visibleSphere(x, y, z, Math.hypot(sx / 2, sy / 2, sz / 2))) entry.visible++;
+      }
+    }
+    const streetFurniture = {};
+    for (const f of ASSETS.STREET_FURNITURE) streetFurniture[f.id] = { count: 0, visible: 0 };
+    for (const f of city.userData.streetFurniture) {
+      const entry = streetFurniture[f.id];
+      if (!entry) continue;
+      entry.count++;
+      if (visibleSphere(f.x, 1, f.z, 2.2)) entry.visible++;
+    }
+    return { cars, pedestrians, pedestrianVariations, buildings, facades, streetFurniture };
+  }
+
+  function sampleFrame() {
+    renderer.render(scene, camera);
+    const gl = renderer.getContext();
+    const width = renderer.domElement.width;
+    const height = renderer.domElement.height;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let samples = 0, sum = 0, sumSq = 0, nonDark = 0;
+    const buckets = new Set();
+    const step = 8;
+    for (let y = 0; y < height; y += step) {
+      for (let x = 0; x < width; x += step) {
+        const i = (y * width + x) * 4;
+        const luma = 0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+        samples++; sum += luma; sumSq += luma * luma;
+        if (luma > 26) nonDark++;
+        buckets.add(Math.floor(luma / 16));
+      }
+    }
+    const mean = sum / samples;
+    return {
+      width, height, samples,
+      meanLuma: Number(mean.toFixed(2)),
+      variance: Number((sumSq / samples - mean * mean).toFixed(2)),
+      nonDark: Number((nonDark / samples).toFixed(3)),
+      lumaBuckets: buckets.size
+    };
+  }
+
   window.__scene = { seed: SEED, buildingCount, carCount, personCount, drawCalls: 0, clearanceM: KEEP_OUT_DISTANCE, fov: CAMERA_FOV, cameraDistanceToWindow: CAMERA_DISTANCE_FROM_WINDOW, cameraHeight: CAMERA_HEIGHT, highriseFloor: HIGHRISE_FLOOR, ourPlot: OUR_BUILDING_PLOT, assetCounts, camera: { getYaw: () => currentYaw, getPitch: () => currentPitch }, carPositions: () => carAnimData.map(c => ({x: c.x, z: c.z})), pedPositions: () => pedAnimData.map(p => ({x: p.x, z: p.z})), carIntersectsPlot: (x, z, hw, hl) => carIntersectsPlot(x, z, hw, hl) };
   window.__carAnimData = carAnimData;
   window.__pedAnimData = pedAnimData;
   window.__scene.scene = scene; window.__scene.renderer = renderer; window.__scene.THREE = THREE; window.__scene.cam = camera;
-  window.__stats = () => ({ seed: SEED, buildingCount, carCount, personCount, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines, cameraHeight: CAMERA_HEIGHT, highriseFloor: HIGHRISE_FLOOR, cameraYaw: currentYaw, cameraPitch: currentPitch, assetCounts });
+  window.__scene.variantCoverage = variantCoverage;
+  window.__scene.sampleFrame = sampleFrame;
+  window.__scene.registry = {
+    carTypes: ASSETS.CAR_TYPES.map((t) => t.id),
+    pedestrianTypes: ASSETS.PEDESTRIAN_TYPES.map((t) => t.id),
+    pedestrianVariations: ASSETS.PEDESTRIAN_TYPES.flatMap((t) => t.variations.map((v) => t.id + '/' + v)),
+    buildingStyles: ASSETS.BUILDING_STYLES.map((t) => t.id),
+    facadeVariants: Array.from({ length: FACADE_TEXTURE_VARIANTS }, (_, i) => i),
+    streetFurniture: ASSETS.STREET_FURNITURE.map((t) => t.id)
+  };
+  window.__stats = () => ({ seed: SEED, buildingCount, carCount, personCount, drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles, points: renderer.info.render.points, lines: renderer.info.render.lines, cameraHeight: CAMERA_HEIGHT, highriseFloor: HIGHRISE_FLOOR, cameraYaw: currentYaw, cameraPitch: currentPitch, assetCounts, variantCoverage: variantCoverage() });
   window.__ready = true;
 
   document.getElementById('seed-value').textContent = SEED;
