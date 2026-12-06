@@ -29,12 +29,15 @@
 <body>
   <canvas id="canvas"></canvas>
   <div id="header">
-    Asset Gallery — every ASSETS registry variant, labeled grid with slow turntable.
-    <div class="sub"><a href="index.html">← back to the window view</a> · drag to orbit · all variants from src/assets.js</div>
+    Asset Gallery — every ASSETS registry variant, labeled rows with a slow turntable.
+    <div class="sub"><a href="index.html">← back to the window view</a> · drag to orbit · double-click to pause · all variants from src/assets.js</div>
   </div>
   <script type="module">
     import * as THREE from 'three';
-    import { ASSETS, buildCarPreview, buildPedestrianPreview, buildBuildingPreview, buildFurniturePreview, makeLabelSprite } from './src/assets.js';
+    import {
+      ASSETS, buildCarPreview, buildPedestrianPreview, buildBuildingPreview,
+      buildFurniturePreview, makeLabelSprite
+    } from './src/assets.js';
 
     const canvas = document.getElementById('canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -43,102 +46,123 @@
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.2;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x141828);
-    scene.fog = new THREE.Fog(0x141828, 60, 220);
+    scene.background = new THREE.Color(0x10131f);
+    scene.fog = new THREE.Fog(0x10131f, 90, 250);
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 500);
 
-    // Lights: 1 hemi + 1 dir + 1 ambient (perf rule: no point lights here)
-    scene.add(new THREE.HemisphereLight(0x8899bb, 0x33291f, 0.9));
-    const sun = new THREE.DirectionalLight(0xfff0dd, 2.0);
-    sun.position.set(40, 60, 30);
+    // Lights: 1 hemi + 1 warm key + 1 cool fill + 1 ambient (no point lights).
+    scene.add(new THREE.HemisphereLight(0x8fa8c8, 0x2a241d, 1.0));
+    const sun = new THREE.DirectionalLight(0xffe2bc, 2.2);
+    sun.position.set(-35, 55, 45);
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
-    sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+    sun.shadow.camera.left = -70; sun.shadow.camera.right = 70;
+    sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
     scene.add(sun);
-    scene.add(new THREE.AmbientLight(0x778899, 0.35));
+    const fill = new THREE.DirectionalLight(0x8fb0d8, 0.7);
+    fill.position.set(40, 30, -50);
+    scene.add(fill);
+    scene.add(new THREE.AmbientLight(0x8899aa, 0.42));
 
-    // Ground
+    // Ground and a faint presentation grid.
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(400, 400),
-      new THREE.MeshStandardMaterial({ color: 0x232838, roughness: 1 })
+      new THREE.PlaneGeometry(260, 260),
+      new THREE.MeshStandardMaterial({ color: 0x1b2030, roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
+    const grid = new THREE.GridHelper(180, 36, 0x3a4358, 0x262d3d);
+    grid.position.y = 0.01;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.35;
+    scene.add(grid);
 
-    // ---- Build the labeled grid ----
-    const groups = []; // { group, label, baseY }
-    function addCell(obj, label, x, z, maxH) {
+    // ---- Labeled rows: vehicles, pedestrians, buildings, street props ----
+    const SPACING_X = 7.0, SPACING_Z = 9.5;
+    const rows = [];
+    function addCell(obj, label, x, z, scale) {
       const cell = new THREE.Group();
-      obj.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+      obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      obj.scale.setScalar(scale);
       cell.add(obj);
-      const lbl = makeLabelSprite(label);
-      lbl.position.set(0, -0.4, 0);
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(3.2, 32),
+        new THREE.MeshStandardMaterial({ color: 0x222838, roughness: 0.95 })
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = 0.012;
+      cell.add(disc);
+      const lbl = makeLabelSprite(label, { width: 320, height: 64, font: 'bold 26px monospace', scale: [4.2, 0.9, 1] });
+      lbl.position.set(0, 0.55, 2.8);
       cell.add(lbl);
       cell.position.set(x, 0, z);
       scene.add(cell);
-      groups.push({ cell, label });
       return cell;
     }
-
-    const COLS = 5;
-    const SPACING_X = 12, SPACING_Z = 12;
-    let col = 0, row = 0;
-    function nextPos() {
-      const x = (col - (COLS - 1) / 2) * SPACING_X;
+    function addRow(title, items) {
+      const row = rows.length;
       const z = row * SPACING_Z;
-      col++;
-      if (col >= COLS) { col = 0; row++; }
-      return [x, z];
+      const startX = -((items.length - 1) * SPACING_X) / 2;
+      const header = makeLabelSprite(title, { width: 384, height: 64, font: 'bold 24px monospace', scale: [8.4, 1.4, 1] });
+      header.position.set(startX - 6.2, 3.0, z);
+      scene.add(header);
+      items.forEach((item, i) => addCell(item.obj, item.label, startX + i * SPACING_X, z, item.scale));
+      rows.push({ title, count: items.length, labels: items.map((item) => item.label) });
     }
 
-    const carColors = { sedan: 0x3a6ea8, suv: 0x444a52, hatchback: 0xb04a3a, coupe: 0x2a2a30, van: 0xd8d8d0, taxi: 0xffc832, small_truck: 0x5a7a9a };
-    for (const t of ASSETS.CAR_TYPES) {
-      const [x, z] = nextPos();
-      const cell = addCell(buildCarPreview(t, carColors[t.id] ?? 0x8899bb), 'car:' + t.id, x, z);
-      cell.scale.setScalar(1.6);
-    }
-    const pedSpecs = [
-      ['adult', 'business', 0x2a3550], ['adult', 'casual', 0x8a4a3a], ['adult', 'winter', 0x4a4a6a],
-      ['child', 'casual', 0x3a8a5a], ['elderly', 'casual', 0x6a5a4a], ['worker', 'construction', null],
-      ['worker', 'delivery', null], ['adult', 'casual', 0x4a3a7a]
-    ];
-    for (const [tid, variation, cloth] of pedSpecs) {
-      const t = ASSETS.PEDESTRIAN_TYPES.find(p => p.id === tid);
-      const [x, z] = nextPos();
-      const cell = addCell(buildPedestrianPreview(t, variation, cloth), `ped:${tid}/${variation}`, x, z);
-      cell.scale.setScalar(2.2);
-    }
-    for (let i = 0; i < ASSETS.BUILDING_STYLES.length; i++) {
-      const s = ASSETS.BUILDING_STYLES[i];
-      const [x, z] = nextPos();
-      const cell = addCell(buildBuildingPreview(s, i), 'bld:' + s.id, x, z);
-      cell.scale.setScalar(0.13); // normalize tower heights for the grid
-    }
-    for (const f of ASSETS.STREET_FURNITURE) {
-      const [x, z] = nextPos();
-      const cell = addCell(buildFurniturePreview(f), 'prop:' + f.id, x, z);
-      cell.scale.setScalar(2.0);
-    }
+    const carColors = { sedan: 0x3a6ea8, suv: 0x4b5158, hatchback: 0xb04a3a, coupe: 0x2a2a30, van: 0xd8d8d0, taxi: 0xffc832, small_truck: 0x6a7f92 };
+    addRow('VEHICLES', ASSETS.CAR_TYPES.map((t) => ({
+      label: 'car:' + t.id,
+      obj: buildCarPreview(t, carColors[t.id] ?? 0x8899bb),
+      scale: 1.0
+    })));
 
-    const totalRows = row + (col > 0 ? 1 : 0);
+    const pedCloth = {
+      business: 0x2a3550, casual: 0x8a4a3a, winter: 0x4a4a6a, school: 0x3a6ea8,
+      walker: 0x5a5a62, construction: null, delivery: null, maintenance: null
+    };
+    const pedItems = [];
+    for (const type of ASSETS.PEDESTRIAN_TYPES) {
+      for (const variation of type.variations) {
+        pedItems.push({
+          label: `ped:${type.id}/${variation}`,
+          obj: buildPedestrianPreview(type, variation, pedCloth[variation] ?? null),
+          scale: 2.8
+        });
+      }
+    }
+    addRow('PEDESTRIANS', pedItems);
+
+    addRow('BUILDINGS', ASSETS.BUILDING_STYLES.map((s, i) => ({
+      label: 'bld:' + s.id,
+      obj: buildBuildingPreview(s, i),
+      scale: 0.2
+    })));
+
+    addRow('STREET PROPS', ASSETS.STREET_FURNITURE.map((f) => ({
+      label: 'prop:' + f.id,
+      obj: buildFurniturePreview(f),
+      scale: f.id === 'street_tree' ? 1.15 : 1.5
+    })));
+
+    const totalRows = rows.length;
     const gridCenterZ = (totalRows - 1) * SPACING_Z / 2;
 
     // ---- Orbit-ish drag + slow turntable ----
-    let targetYaw = 0.0, targetPitch = 0.58;
+    let targetYaw = 0.0, targetPitch = 0.34;
     let yaw = targetYaw, pitch = targetPitch;
     let dragging = false, px = 0, py = 0;
     let autoSpin = true;
-    canvas.addEventListener('pointerdown', e => { dragging = true; autoSpin = false; px = e.clientX; py = e.clientY; canvas.setPointerCapture(e.pointerId); });
-    canvas.addEventListener('pointermove', e => {
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; autoSpin = false; px = e.clientX; py = e.clientY; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       targetYaw -= (e.clientX - px) * 0.005;
-      targetPitch = THREE.MathUtils.clamp(targetPitch + (e.clientY - py) * 0.004, 0.05, 1.2);
+      targetPitch = THREE.MathUtils.clamp(targetPitch + (e.clientY - py) * 0.004, 0.08, 1.1);
       px = e.clientX; py = e.clientY;
     });
     canvas.addEventListener('pointerup', () => { dragging = false; });
@@ -150,26 +174,46 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    const RADIUS = Math.max(30, totalRows * SPACING_Z * 1.5);
-    function animate(t) {
+    const RADIUS = Math.max(46, totalRows * SPACING_Z * 0.95);
+    function animate() {
       requestAnimationFrame(animate);
-      if (autoSpin && !dragging) targetYaw += 0.0016;
+      if (autoSpin && !dragging) targetYaw += 0.0012;
       yaw += (targetYaw - yaw) * 0.06;
       pitch += (targetPitch - pitch) * 0.06;
       camera.position.set(
         Math.sin(yaw) * Math.cos(pitch) * RADIUS,
-        Math.sin(pitch) * RADIUS + 4,
+        Math.sin(pitch) * RADIUS + 6,
         gridCenterZ + Math.cos(yaw) * Math.cos(pitch) * RADIUS
       );
-      camera.lookAt(0, 3, gridCenterZ);
+      camera.lookAt(0, 3.6, gridCenterZ);
       renderer.render(scene, camera);
       if (window.__gallery) window.__gallery.drawCalls = renderer.info.render.calls;
     }
     requestAnimationFrame(animate);
 
-    window.__gallery = { drawCalls: 0, variants: ASSETS.CAR_TYPES.length + pedSpecs.length + ASSETS.BUILDING_STYLES.length + ASSETS.STREET_FURNITURE.length };
+    const expectedLabels = [
+      ...ASSETS.CAR_TYPES.map((t) => 'car:' + t.id),
+      ...pedItems.map((item) => item.label),
+      ...ASSETS.BUILDING_STYLES.map((s) => 'bld:' + s.id),
+      ...ASSETS.STREET_FURNITURE.map((f) => 'prop:' + f.id)
+    ];
+    const actualLabels = rows.flatMap((row) => row.labels);
+    const missing = expectedLabels.filter((label) => !actualLabels.includes(label));
+    const variants = actualLabels.length;
+    window.__gallery = {
+      drawCalls: 0,
+      variants,
+      expected: expectedLabels.length,
+      rows,
+      items: rows.map((row) => ({ title: row.title, count: row.count })),
+      labels: actualLabels,
+      missing,
+      scene,
+      camera
+    };
     window.__ready = true;
-    console.log('Asset gallery ready:', window.__gallery.variants, 'variants');
+    console.log('Asset gallery ready:', variants, 'variants');
+    if (missing.length > 0) console.error('Asset gallery missing variants:', missing);
   </script>
 </body>
 </html>
