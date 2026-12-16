@@ -332,7 +332,7 @@ function drawStoneBlocks(ctx, x, y, w, h, palette, rng) {
 }
 
 function drawWindow(ctx, ectx, x, y, w, h, rng, opts = {}) {
-  const { lit = rngValue(rng) < 0.22, glassColor = '#182630', frameColor = 'rgba(12,17,20,0.78)', sill = true } = opts;
+  const { lit = rngValue(rng) < 0.36, glassColor = '#182630', frameColor = 'rgba(12,17,20,0.78)', sill = true } = opts;
   const litSet = pick(rng, LIT_WINDOW_COLORS);
   const glass = ctx.createLinearGradient(x, y, x + w, y + h);
   if (lit) {
@@ -598,10 +598,10 @@ export function makeSkylineTexture(rng = null) {
   const { canvas, ctx } = canvas2d(128, 256);
   ctx.fillStyle = '#1a2430';
   ctx.fillRect(0, 0, 128, 256);
-  for (let y = 6; y < 250; y += 10) {
-    for (let x = 6; x < 122; x += 12) {
-      if (rngValue(rng) < 0.3) {
-        ctx.fillStyle = rngValue(rng) < 0.7 ? 'rgba(255,206,140,0.85)' : 'rgba(200,224,255,0.7)';
+  for (let y = 5; y < 252; y += 8) {
+    for (let x = 5; x < 123; x += 9) {
+      if (rngValue(rng) < 0.5) {
+        ctx.fillStyle = rngValue(rng) < 0.72 ? 'rgba(255,206,140,0.9)' : 'rgba(200,224,255,0.75)';
         ctx.fillRect(x, y, 4, 5);
       }
     }
@@ -1104,7 +1104,7 @@ export function buildBuildingPreview(styleDef, seedVariant = 0) {
   const w = 18, d = 14;
   const mat = new THREE.MeshStandardMaterial({
     map: facade.map, emissiveMap: facade.emissiveMap, emissive: 0xffc78b,
-    emissiveIntensity: 1.2, roughness: styleDef.glass ? 0.35 : 0.8,
+    emissiveIntensity: 1.35, roughness: styleDef.glass ? 0.35 : 0.8,
     metalness: styleDef.glass ? 0.22 : 0.04
   });
   const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);

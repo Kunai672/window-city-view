@@ -7,14 +7,14 @@ Self-contained Three.js r160 scene: interior high-rise room view through a windo
 
 | Parameter | Value | Notes |
 |-----------|-------|-------|
-| City extent | 400 × 400 m | Square area centered at origin |
-| Block size | 24–40 m | Random per block, plus road/sidewalk width |
+| City extent | 520 × 520 m | Square area centered at origin |
+| Block size | 20–34 m | Random per block, plus road/sidewalk width |
 | Road width | 9 m | Two-lane (one each direction) |
 | Sidewalk width | 3 m | On both sides of every road |
-| Buildings per block | 2–4 | Random; more in the forward view corridor |
-| Building footprint | 12–32 m | Clamped to block size |
-| Building height | by style | Residential 12–60, Office 50–120, Shopfront 8–20, Mixed 20–80 |
-| Car count | 44–56 | Random per load; one of every 7 registry type guaranteed on a visible road |
+| Buildings per block | 5–10 | Random; more in the forward view corridor; ~300 buildings total |
+| Building footprint | 6–20 m | Clamped to block size; small + packed for a dense rooftop sea |
+| Building height | by style, capped 55–80 m | Below the eye line so the city reads as a rooftop sea; our tower excepted |
+| Car count | 60–78 | Random per load; one of every 7 registry type guaranteed on a visible road |
 | Pedestrian count | 52–68 | Random per load; every type/variation pair guaranteed on a visible sidewalk |
 | Car speed | 4–14 m/s | ~14–50 km/h |
 | Pedestrian speed | 0.5–1.5 m/s | Walking pace by type |
@@ -22,10 +22,10 @@ Self-contained Three.js r160 scene: interior high-rise room view through a windo
 | **Floor height** | **3.6 m** | 25 × 3.6 m + 1.65 m eye level |
 | **Keep-out distance** | **25 m** | Minimum clearance from window plane to any building |
 | **Plot margin** | **15 m** | Clear plaza around our tower |
-| **Near ring** | **112 m / 58 m** | Foreground capped at ~33.6 m; nearest ring capped at 22 m so the grid reads from above |
-| **Resting pitch** | **−27°** | Horizon above window centre; idle sway stays centred on this pitch |
+| **Near ring** | **112 m / 58 m** | Foreground capped at ~46.6 m; nearest ring capped at 28 m |
+| **Resting pitch** | **−14°** | Near-level reference framing: horizon mid-frame, rooftop sea below |
 | **Camera FOV** | **70°** | Immersive, shows street & buildings |
-| **Camera distance to window** | **0.55 m** | Close to glass for maximum view; mullions at ±0.5 m sit just inside the frustum edges |
+| **Camera distance to window** | **0.55 m** | Close to glass; bold pane grid (4 mullions + 2 transoms) crosses the view |
 | **Camera height** | **91.65 m** | Floor 25 (90 m) + 1.65 m eye level |
 | **Window size** | **4 × 2.55 m** | Bottom at 0.75 m (upper-floor sill) |
 | **Pitch clamp** | **-75°..+30°** | Deep downward allowed (look down at city) |

@@ -77,9 +77,9 @@ const assetCounts = {
 // ============================================================================
 let scene, camera, renderer;
 let buildingCount = 0, carCount = 0, personCount = 0;
-const CITY_EXTENT = 400;
-const BLOCK_SIZE_MIN = 24;
-const BLOCK_SIZE_MAX = 40;
+const CITY_EXTENT = 520;
+const BLOCK_SIZE_MIN = 20;
+const BLOCK_SIZE_MAX = 34;
 const ROAD_WIDTH = 9;
 const SIDEWALK_WIDTH = 3;
 
@@ -110,7 +110,9 @@ const PITCH_CLAMP_MIN = THREE.MathUtils.degToRad(-75);
 const PITCH_CLAMP_MAX = THREE.MathUtils.degToRad(30);
 // Keep the resting view unmistakably high-rise: the horizon sits above the
 // window centre and the street grid is visible below the buildings.
-const DEFAULT_PITCH = THREE.MathUtils.degToRad(-27);
+// Reference match: near-level framing — the horizon sits near mid-frame, a sea
+// of rooftops fills the lower half and the pane grid leans only slightly.
+const DEFAULT_PITCH = THREE.MathUtils.degToRad(-14);
 let idlePitchCenter = DEFAULT_PITCH;
 const DRAG_SENSITIVITY = 0.004;
 const LERP_FACTOR = 0.1;
@@ -367,26 +369,37 @@ function createRoom() {
   frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
   frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(WINDOW_WIDTH / 2 + FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
 
-  // Mullions at ±0.53 m (not true thirds): at the 0.55 m camera they sit ~1.3°
-  // inside the frustum edges — two hairline posts at the left/right of the view,
-  // a quiet "you are behind glass" cue that never crosses the city.
-  const mullionGeo = new THREE.BoxGeometry(0.055, WINDOW_HEIGHT, FRAME_DEPTH * 0.72);
-  for (const x of [-0.53, 0.53]) {
-    const mullion = new THREE.Mesh(mullionGeo, frameMat);
+  // Bold pane grid (reference match): at the 0.55 m camera the frustum edge is
+  // ~±0.57 m on the mullion plane, so bars at ±0.38/±0.14 land at ~12/35/65/88%
+  // of frame width — four strong dividers crossing the full view, five panes,
+  // like the reference's heavy black window grid. Bars are deep and dark.
+  const mullionMat = new THREE.MeshStandardMaterial({ color: 0x14171a, roughness: 0.55, metalness: 0.35 });
+  const mullionGeo = new THREE.BoxGeometry(0.028, WINDOW_HEIGHT, FRAME_DEPTH * 0.9);
+  for (const x of [-0.38, -0.14, 0.14, 0.38]) {
+    const mullion = new THREE.Mesh(mullionGeo, mullionMat);
     mullion.position.set(x, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
     mullion.castShadow = true;
     roomGroup.add(mullion);
+  }
+  // Transoms at ~1.7 / ~1.22 m — at the shallow resting pitch the upper one
+  // reads as the reference's dark header band, the lower as its footer line.
+  const transomGeo = new THREE.BoxGeometry(WINDOW_WIDTH, 0.045, FRAME_DEPTH * 0.9);
+  for (const y of [1.7, 1.22]) {
+    const transom = new THREE.Mesh(transomGeo, mullionMat);
+    transom.position.set(0, y, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
+    transom.castShadow = true;
+    roomGroup.add(transom);
   }
 
   // Window glass
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW_WIDTH, WINDOW_HEIGHT), glassMat);
   glass.position.set(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.03); glass.renderOrder = 1; roomGroup.add(glass);
 
-  // The interior sill is a deep warm-wood window seat — at the new 1.2 m camera
+  // The interior sill is a deep dark-wood window seat — at resting pitch
   // distance its surface fills the lower frame, so it must read as a designed
   // surface (lamp-lit wood with the plant and mug), not a bare slab. The
   // exterior ledge stays a separate shallow band so it never intrudes.
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0x8a6a4f, map: woodTexture, roughness: 0.7 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x4f3d2e, map: woodTexture, roughness: 0.7 });
   const sill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.12, 0.62), seatMat);
   sill.position.set(0, WINDOW_BOTTOM - 0.06, ROOM_DEPTH / 2 - 0.36); sill.castShadow = true; sill.receiveShadow = true; roomGroup.add(sill);
   const extSill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.4, 0.12, 0.08), frameMat);
@@ -572,10 +585,10 @@ function createCity() {
   curbMesh.receiveShadow = true;
   cityGroup.add(curbMesh);
 
-  // Street lamps - every 40m, avoid placing inside our building plot
+  // Street lamps - every 30m, avoid placing inside our building plot
   const lampPositions = [];
   for (const y of gridLines) {
-    for (let x = -CITY_EXTENT/2; x < CITY_EXTENT/2; x += 40) {
+    for (let x = -CITY_EXTENT/2; x < CITY_EXTENT/2; x += 30) {
       const lz1 = y + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) - 1.5;
       const lz2 = y + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + 1.5;
       if (x > OUR_BUILDING_PLOT.minX && x < OUR_BUILDING_PLOT.maxX && lz1 > OUR_BUILDING_PLOT.minZ && lz2 < OUR_BUILDING_PLOT.maxZ) continue;
@@ -585,7 +598,7 @@ function createCity() {
     }
   }
   for (const x of gridLines) {
-    for (let z = -CITY_EXTENT/2; z < CITY_EXTENT/2; z += 40) {
+    for (let z = -CITY_EXTENT/2; z < CITY_EXTENT/2; z += 30) {
       const lx1 = x + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) - 1.5;
       const lx2 = x + (ROAD_WIDTH / 2 + SIDEWALK_WIDTH / 2) + 1.5;
       if (z > OUR_BUILDING_PLOT.minZ && z < OUR_BUILDING_PLOT.maxZ && lx1 > OUR_BUILDING_PLOT.minX && lx2 < OUR_BUILDING_PLOT.maxX) continue;
@@ -704,9 +717,9 @@ function createCity() {
   // without filling the lower half of the window with a single facade. A second,
   // tighter ring keeps the immediate foreground low enough to read the street.
   const NEAR_RING = 112;
-  const NEAR_RING_MAX_HEIGHT = HIGHRISE_EYE_HEIGHT - 58;
+  const NEAR_RING_MAX_HEIGHT = HIGHRISE_EYE_HEIGHT - 45;
   const INNER_RING = 58;
-  const INNER_RING_MAX_HEIGHT = 22;
+  const INNER_RING_MAX_HEIGHT = 28;
   function buildingIntersectsRing(bx, bz, bw, bd, ring) {
     const bMinX = bx - bw / 2, bMaxX = bx + bw / 2;
     const bMinZ = bz - bd / 2, bMaxZ = bz + bd / 2;
@@ -727,7 +740,9 @@ function createCity() {
       const blockCenterZ = (z1 + z2) / 2;
       const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
       const inViewCorridor = blockCenterZ > OUR_BUILDING_PLOT.maxZ + 32 && Math.abs(blockCenterX - plotCenterX) < 78;
-      const numBuildings = randInt(2, inViewCorridor ? 4 : 3);
+      // Dense metropolis packing (reference match): more, smaller buildings per
+      // block so the view reads as a sea of lit facades rather than spaced towers.
+      const numBuildings = randInt(5, inViewCorridor ? 10 : 8);
       // Skip our own block — our high-rise tower is placed separately below
       const isOurBlock = (i === ourBlockX && j === ourBlockZ);
       if (isOurBlock) continue;
@@ -735,15 +750,18 @@ function createCity() {
       for (let b = 0; b < numBuildings; b++) {
         const viewPair = inViewCorridor ? pickViewPair() : null;
         const style = viewPair ? viewPair.style : pickBuildingStyle();
-        const minWidth = Math.min(12, blockWidth * 0.65);
-        const minDepth = Math.min(12, blockDepth * 0.65);
-        const maxWidth = Math.min(32, blockWidth * 0.88);
-        const maxDepth = Math.min(32, blockDepth * 0.88);
+        const minWidth = Math.min(6, blockWidth * 0.35);
+        const minDepth = Math.min(6, blockDepth * 0.35);
+        const maxWidth = Math.min(20, blockWidth * 0.85);
+        const maxDepth = Math.min(20, blockDepth * 0.85);
         let placement = null;
         for (let attempt = 0; attempt < 14 && !placement; attempt++) {
           const bw = randFloat(minWidth, maxWidth);
           const bd = randFloat(minDepth, maxDepth);
-          const bh = randFloat(style.heightRange[0], style.heightRange[1]);
+          // Reference match: the city reads as a mid-rise rooftop SEA — cap
+          // buildings below the eye line so nothing spikes above the horizon
+          // rhythm (our own tower is placed separately and stays tall).
+          const bh = Math.min(randFloat(style.heightRange[0], style.heightRange[1]), randFloat(55, 80));
           const bx = randFloat(x1 + bw / 2, x2 - bw / 2);
           const bz = randFloat(z1 + bd / 2, z2 - bd / 2);
           if (buildingIntersectsKeepOut(bx, bz, bw, bd)) continue;
@@ -751,8 +769,8 @@ function createCity() {
           if (buildingIntersectsRing(bx, bz, bw, bd, INNER_RING) && bh > INNER_RING_MAX_HEIGHT) continue;
           if (buildingIntersectsRing(bx, bz, bw, bd, NEAR_RING) && bh > NEAR_RING_MAX_HEIGHT) continue;
           const overlapsNeighbor = placedInBlock.some((other) =>
-            Math.abs(bx - other.x) < (bw + other.w) / 2 + 1.5 &&
-            Math.abs(bz - other.z) < (bd + other.d) / 2 + 1.5
+            Math.abs(bx - other.x) < (bw + other.w) / 2 + 0.35 &&
+            Math.abs(bz - other.z) < (bd + other.d) / 2 + 0.35
           );
           if (overlapsNeighbor) continue;
           placement = { x: bx, z: bz, w: bw, d: bd, h: bh };
@@ -961,7 +979,7 @@ function createCity() {
       map: facadeTex,
       emissiveMap: emissiveTex,
       emissive: 0xffc78b,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 1.15,
       roughness: glassFacade ? 0.34 : (concreteFacade ? 0.72 : 0.86),
       metalness: glassFacade ? 0.26 : 0.04,
       color: 0xffffff
@@ -1124,19 +1142,19 @@ function createCity() {
   // Distant skyline: a low-detail silhouette ring beyond the playable city so
   // the horizon reads as a metropolis instead of an empty fog bank.
   {
-    const skylineCount = 46;
+    const skylineCount = 110;
     const skylineGeo = new THREE.BoxGeometry(1, 1, 1);
-    const skylineMat = new THREE.MeshBasicMaterial({ map: skylineTexture, color: 0x3e4a56, fog: true });
+    const skylineMat = new THREE.MeshBasicMaterial({ map: skylineTexture, color: 0x333c48, fog: true });
     const skyline = new THREE.InstancedMesh(skylineGeo, skylineMat, skylineCount);
     const skylineDummy = new THREE.Object3D();
     for (let i = 0; i < skylineCount; i++) {
-      const angle = (i / skylineCount) * Math.PI * 2 + randFloat(-0.05, 0.05);
-      const radius = randFloat(280, 380);
+      const angle = (i / skylineCount) * Math.PI * 2 + randFloat(-0.03, 0.03);
+      const radius = randFloat(300, 460);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
-      const w = randFloat(14, 34);
-      const d = randFloat(14, 30);
-      const h = randFloat(20, 70);
+      const w = randFloat(12, 30);
+      const d = randFloat(12, 26);
+      const h = randFloat(22, 85);
       skylineDummy.position.set(x, h / 2, z);
       skylineDummy.scale.set(w, h, d);
       skylineDummy.rotation.set(0, randFloat(0, Math.PI), 0);
@@ -1181,7 +1199,7 @@ function pickCarColor(shape) {
 
 function createCars(cityData) {
   const { roads } = cityData.userData;
-  const numCars = randInt(44, 56);
+  const numCars = randInt(60, 78);
   carCount = numCars;
 
   const plotCenterX = (OUR_BUILDING_PLOT.minX + OUR_BUILDING_PLOT.maxX) / 2;
@@ -1598,20 +1616,29 @@ function createSky() {
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
   grad.addColorStop(0, '#04070f');
   grad.addColorStop(0.3, '#0a1220');
-  grad.addColorStop(0.5, '#142030');
-  grad.addColorStop(0.62, '#1d2a3a');
-  grad.addColorStop(0.74, '#2a3038');
-  grad.addColorStop(0.86, '#3a322e');
-  grad.addColorStop(1, '#46362c');
+  grad.addColorStop(0.5, '#12202f');
+  grad.addColorStop(0.62, '#1a2836');
+  grad.addColorStop(0.74, '#27303a');
+  grad.addColorStop(0.86, '#453631');
+  grad.addColorStop(0.95, '#7a4a30');
+  grad.addColorStop(1, '#8a5230');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, 1024, 512);
-  // Faint amber afterglow the city throws onto its own horizon haze —
-  // at night the glow comes UP from the streets, not down from a sun.
-  const horizonGlow = ctx.createRadialGradient(650, 380, 5, 650, 380, 360);
-  horizonGlow.addColorStop(0, 'rgba(255, 190, 140, 0.16)');
-  horizonGlow.addColorStop(0.5, 'rgba(230, 160, 120, 0.06)');
-  horizonGlow.addColorStop(1, 'rgba(220, 150, 110, 0)');
+  // The reference's signature: an intense orange band burning along the horizon
+  // (residual dusk glow + the city's own up-light), strongest to one side.
+  const horizonGlow = ctx.createRadialGradient(620, 400, 5, 620, 400, 420);
+  horizonGlow.addColorStop(0, 'rgba(255, 158, 74, 0.7)');
+  horizonGlow.addColorStop(0.35, 'rgba(250, 140, 70, 0.38)');
+  horizonGlow.addColorStop(0.7, 'rgba(230, 120, 70, 0.14)');
+  horizonGlow.addColorStop(1, 'rgba(220, 110, 60, 0)');
   ctx.fillStyle = horizonGlow;
-  ctx.fillRect(220, 120, 800, 390);
+  ctx.fillRect(120, 120, 920, 390);
+  // A thin hot band right at the horizon line — the ref's saturated orange seam.
+  const seam = ctx.createLinearGradient(0, 388, 0, 434);
+  seam.addColorStop(0, 'rgba(255, 150, 60, 0)');
+  seam.addColorStop(0.45, 'rgba(255, 165, 70, 0.75)');
+  seam.addColorStop(1, 'rgba(255, 140, 55, 0)');
+  ctx.fillStyle = seam;
+  ctx.fillRect(0, 388, 1024, 46);
 
   // Stars baked into the upper sky — a couple hundred pinpoints is enough to
   // read as a clear night; brighter-than-average ones get a tiny cross glint.
@@ -1744,7 +1771,7 @@ function init() {
   // Fade the finite street grid into the warm horizon instead of exposing a hard
   // ground-plane edge at the far side of the city. A distant skyline ring sits
   // inside this haze so the horizon reads as a metropolis.
-  scene.fog = new THREE.Fog(0x252c38, 140, 390);
+  scene.fog = new THREE.Fog(0x2b2830, 140, 430);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -1755,7 +1782,7 @@ function init() {
   // the 2048² shadow map ONCE instead of re-rendering all casters into it every frame.
   // (Moving cars/pedestrians have castShadow=false so they don't freeze shadows.)
   renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.16;
 
   const CAMERA_DISTANCE_FROM_WINDOW = 0.55; const CAMERA_FOV = 70;
 
@@ -1812,7 +1839,7 @@ function init() {
   // night without flattening the lamp pools and lit-window contrast.
   const fillLight = new THREE.DirectionalLight(0x93a8cc, 0.4);
   fillLight.position.set(70, 95, -160); scene.add(fillLight);
-  const ambient = new THREE.AmbientLight(0xa8b4c8, 0.32); scene.add(ambient);
+  const ambient = new THREE.AmbientLight(0xa8b4c8, 0.4); scene.add(ambient);
 
   // Street lamp point lights — keep only the few nearest lamps as real lights.
   // Every PointLight is evaluated per-fragment on every lit material in the forward
