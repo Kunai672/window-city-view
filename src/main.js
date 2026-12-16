@@ -367,8 +367,11 @@ function createRoom() {
   frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(-WINDOW_WIDTH / 2 - FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
   frame = new THREE.Mesh(frameSideGeo, frameMat); frame.position.set(WINDOW_WIDTH / 2 + FRAME_WIDTH / 2, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2); frame.castShadow = true; roomGroup.add(frame);
 
+  // Mullions at ±0.53 m (not true thirds): at the 0.55 m camera they sit ~1.3°
+  // inside the frustum edges — two hairline posts at the left/right of the view,
+  // a quiet "you are behind glass" cue that never crosses the city.
   const mullionGeo = new THREE.BoxGeometry(0.055, WINDOW_HEIGHT, FRAME_DEPTH * 0.72);
-  for (const x of [-WINDOW_WIDTH / 6, WINDOW_WIDTH / 6]) {
+  for (const x of [-0.53, 0.53]) {
     const mullion = new THREE.Mesh(mullionGeo, frameMat);
     mullion.position.set(x, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH / 2);
     mullion.castShadow = true;
@@ -379,10 +382,13 @@ function createRoom() {
   const glass = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW_WIDTH, WINDOW_HEIGHT), glassMat);
   glass.position.set(0, WINDOW_BOTTOM + WINDOW_HEIGHT / 2, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.03); glass.renderOrder = 1; roomGroup.add(glass);
 
-  // Keep the interior sill and shallow exterior ledge in separate depth bands
-  // so the ledge frames the window without intruding into the downward view.
-  const sill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.1, 0.3), frameMat);
-  sill.position.set(0, WINDOW_BOTTOM - 0.05, ROOM_DEPTH / 2 - 0.25); sill.castShadow = true; roomGroup.add(sill);
+  // The interior sill is a deep warm-wood window seat — at the new 1.2 m camera
+  // distance its surface fills the lower frame, so it must read as a designed
+  // surface (lamp-lit wood with the plant and mug), not a bare slab. The
+  // exterior ledge stays a separate shallow band so it never intrudes.
+  const seatMat = new THREE.MeshStandardMaterial({ color: 0x8a6a4f, map: woodTexture, roughness: 0.7 });
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.3, 0.12, 0.62), seatMat);
+  sill.position.set(0, WINDOW_BOTTOM - 0.06, ROOM_DEPTH / 2 - 0.36); sill.castShadow = true; sill.receiveShadow = true; roomGroup.add(sill);
   const extSill = new THREE.Mesh(new THREE.BoxGeometry(WINDOW_WIDTH + FRAME_WIDTH * 2 + 0.4, 0.12, 0.08), frameMat);
   extSill.position.set(0, WINDOW_BOTTOM - 0.06, ROOM_DEPTH / 2 + WALL_THICKNESS / 2 + FRAME_DEPTH + 0.04); extSill.castShadow = true; roomGroup.add(extSill);
 
@@ -407,6 +413,16 @@ function createRoom() {
     plantGroup.add(leaf);
   }
   roomGroup.add(plantGroup);
+
+  // A mug on the sill — the smallest possible "someone lives here" prop. With the
+  // camera at 1.2 m its silhouette peeks into the lower frame against the lit
+  // streets; placed on the right to balance the plant on the left.
+  const mugMat = new THREE.MeshStandardMaterial({ color: 0x9d4f3c, roughness: 0.55 });
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.04, 0.1, 14), mugMat);
+  const MUG_X = WINDOW_WIDTH / 3 + 0.12;
+  mug.position.set(MUG_X, WINDOW_BOTTOM + 0.05, ROOM_DEPTH / 2 - 0.22); mug.castShadow = true; roomGroup.add(mug);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 8, 14), mugMat);
+  handle.position.set(MUG_X + 0.05, WINDOW_BOTTOM + 0.05, ROOM_DEPTH / 2 - 0.22); roomGroup.add(handle);
 
   const curtainGeo = new THREE.PlaneGeometry(0.52, WINDOW_HEIGHT * 0.92, 18, 8);
   const curtainPositions = curtainGeo.attributes.position;
@@ -1580,20 +1596,40 @@ function createSky() {
   const skyCanvas = document.createElement('canvas'); skyCanvas.width = 1024; skyCanvas.height = 512;
   const ctx = skyCanvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#1a2b40');
-  grad.addColorStop(0.28, '#34485d');
-  grad.addColorStop(0.48, '#677684');
-  grad.addColorStop(0.58, '#9b817c');
-  grad.addColorStop(0.68, '#c78f78');
-  grad.addColorStop(0.78, '#e7ae86');
-  grad.addColorStop(1, '#eac9a2');
+  grad.addColorStop(0, '#04070f');
+  grad.addColorStop(0.3, '#0a1220');
+  grad.addColorStop(0.5, '#142030');
+  grad.addColorStop(0.62, '#1d2a3a');
+  grad.addColorStop(0.74, '#2a3038');
+  grad.addColorStop(0.86, '#3a322e');
+  grad.addColorStop(1, '#46362c');
   ctx.fillStyle = grad; ctx.fillRect(0, 0, 1024, 512);
-  const horizonGlow = ctx.createRadialGradient(650, 350, 5, 650, 350, 390);
-  horizonGlow.addColorStop(0, 'rgba(255, 211, 167, 0.52)');
-  horizonGlow.addColorStop(0.45, 'rgba(235, 167, 139, 0.18)');
-  horizonGlow.addColorStop(1, 'rgba(225, 160, 139, 0)');
+  // Faint amber afterglow the city throws onto its own horizon haze —
+  // at night the glow comes UP from the streets, not down from a sun.
+  const horizonGlow = ctx.createRadialGradient(650, 380, 5, 650, 380, 360);
+  horizonGlow.addColorStop(0, 'rgba(255, 190, 140, 0.16)');
+  horizonGlow.addColorStop(0.5, 'rgba(230, 160, 120, 0.06)');
+  horizonGlow.addColorStop(1, 'rgba(220, 150, 110, 0)');
   ctx.fillStyle = horizonGlow;
   ctx.fillRect(220, 120, 800, 390);
+
+  // Stars baked into the upper sky — a couple hundred pinpoints is enough to
+  // read as a clear night; brighter-than-average ones get a tiny cross glint.
+  for (let i = 0; i < 340; i++) {
+    const x = randFloat(0, 1024);
+    const y = randFloat(0, 300) * randFloat(0, 1); // density falls toward the haze
+    const r = randFloat(0.35, 1.1);
+    const a = randFloat(0.25, 0.9) * (1 - y / 340);
+    ctx.fillStyle = `rgba(235, 242, 255, ${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    if (r > 0.95) {
+      ctx.fillStyle = `rgba(235, 242, 255, ${(a * 0.5).toFixed(3)})`;
+      ctx.fillRect(x - r * 3.4, y - 0.35, r * 6.8, 0.7);
+      ctx.fillRect(x - 0.35, y - r * 3.4, 0.7, r * 6.8);
+    }
+  }
 
   for (let i = 0; i < 26; i++) {
     const x = randFloat(-100, 1024);
@@ -1601,9 +1637,9 @@ function createSky() {
     const width = randFloat(45, 190);
     const height = randFloat(5, 17);
     const wisp = ctx.createLinearGradient(x, y, x + width, y);
-    wisp.addColorStop(0, 'rgba(255, 229, 207, 0)');
-    wisp.addColorStop(0.5, `rgba(255, 226, 205, ${randFloat(0.035, 0.12)})`);
-    wisp.addColorStop(1, 'rgba(255, 229, 207, 0)');
+    wisp.addColorStop(0, 'rgba(180, 195, 220, 0)');
+    wisp.addColorStop(0.5, `rgba(190, 205, 228, ${randFloat(0.02, 0.07)})`);
+    wisp.addColorStop(1, 'rgba(180, 195, 220, 0)');
     ctx.fillStyle = wisp;
     ctx.beginPath();
     ctx.ellipse(x + width / 2, y, width / 2, height / 2, randFloat(-0.05, 0.05), 0, Math.PI * 2);
@@ -1621,14 +1657,14 @@ function createSky() {
     const cy = randFloat(54, 142);
     const radius = randFloat(24, 82);
     const puff = cctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-    puff.addColorStop(0, `rgba(248, 226, 210, ${randFloat(0.12, 0.25)})`);
-    puff.addColorStop(0.55, 'rgba(241, 213, 199, 0.1)');
-    puff.addColorStop(1, 'rgba(237, 210, 195, 0)');
+    puff.addColorStop(0, `rgba(200, 212, 232, ${randFloat(0.08, 0.16)})`);
+    puff.addColorStop(0.55, 'rgba(190, 202, 224, 0.06)');
+    puff.addColorStop(1, 'rgba(185, 198, 220, 0)');
     cctx.fillStyle = puff;
     cctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
   }
   const cloudTex = new THREE.CanvasTexture(cloudCanvas); cloudTex.colorSpace = THREE.SRGBColorSpace;
-  const cloudMat = new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
+  const cloudMat = new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide });
 
   for (let i = 0; i < 5; i++) {
     const cloud = new THREE.Mesh(cloudGeo, cloudMat);
@@ -1637,26 +1673,55 @@ function createSky() {
     cloud.userData = { driftSpeed: randFloat(0.2, 0.6) }; skyGroup.add(cloud);
   }
 
-  const sunGeo = new THREE.PlaneGeometry(42, 42);
-  const sunCanvas = document.createElement('canvas'); sunCanvas.width = 256; sunCanvas.height = 256;
-  const sctx = sunCanvas.getContext('2d');
-  const sgrad = sctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-  sgrad.addColorStop(0, 'rgba(255, 238, 210, 0.9)');
-  sgrad.addColorStop(0.2, 'rgba(255, 210, 174, 0.62)');
-  sgrad.addColorStop(0.62, 'rgba(246, 171, 138, 0.2)');
-  sgrad.addColorStop(1, 'rgba(240, 158, 132, 0)');
-  sctx.fillStyle = sgrad; sctx.fillRect(0, 0, 256, 256);
-  const sunTex = new THREE.CanvasTexture(sunCanvas); sunTex.colorSpace = THREE.SRGBColorSpace;
-  const sunMat = new THREE.MeshBasicMaterial({ map: sunTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const sun = new THREE.Mesh(sunGeo, sunMat); sun.position.set(-260, 142, 440); sun.lookAt(0, 105, 0); skyGroup.add(sun);
+  // The moon sits high instead of the dusk's low sun — a small bright disc with
+  // a cool halo, off to the left so it shares the frame with the tallest towers.
+  const moonGeo = new THREE.PlaneGeometry(26, 26);
+  const moonCanvas = document.createElement('canvas'); moonCanvas.width = 256; moonCanvas.height = 256;
+  const mctx = moonCanvas.getContext('2d');
+  const mgrad = mctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  mgrad.addColorStop(0, 'rgba(240, 246, 255, 0.95)');
+  mgrad.addColorStop(0.18, 'rgba(226, 236, 252, 0.75)');
+  mgrad.addColorStop(0.4, 'rgba(180, 200, 235, 0.22)');
+  mgrad.addColorStop(1, 'rgba(160, 185, 225, 0)');
+  mctx.fillStyle = mgrad; mctx.fillRect(0, 0, 256, 256);
+  // A suggestion of mare so it reads as the moon, not a lamp.
+  mctx.fillStyle = 'rgba(190, 205, 232, 0.35)';
+  mctx.beginPath(); mctx.arc(116, 112, 9, 0, Math.PI * 2); mctx.fill();
+  mctx.beginPath(); mctx.arc(136, 138, 6, 0, Math.PI * 2); mctx.fill();
+  mctx.beginPath(); mctx.arc(122, 144, 4, 0, Math.PI * 2); mctx.fill();
+  const moonTex = new THREE.CanvasTexture(moonCanvas); moonTex.colorSpace = THREE.SRGBColorSpace;
+  const moonMat = new THREE.MeshBasicMaterial({ map: moonTex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const moon = new THREE.Mesh(moonGeo, moonMat); moon.position.set(-200, 236, 420); moon.lookAt(0, 105, 0); skyGroup.add(moon);
 
-  skyGroup.userData = { sun, clouds: skyGroup.children.filter(c => c.userData.driftSpeed) };
+  // One slow airliner crossing the far sky — a warm navigation dot with a
+  // blinking beacon, the classic "someone is still out there" night detail.
+  const planeGroup = new THREE.Group();
+  const dotGeo = new THREE.PlaneGeometry(2.6, 2.6);
+  const dotMat = new THREE.MeshBasicMaterial({ color: 0xfff3e2, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const dot = new THREE.Mesh(dotGeo, dotMat); planeGroup.add(dot);
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff5040, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  const beacon = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 1.6), beaconMat);
+  beacon.position.set(-2.2, 0, 0); planeGroup.add(beacon);
+  planeGroup.position.set(-420, 190, 430);
+  planeGroup.userData = { isPlane: true, speed: 6.5, beacon, blinkPhase: randFloat(0, 2) };
+  skyGroup.add(planeGroup);
+
+  skyGroup.userData = { moon, plane: planeGroup, clouds: skyGroup.children.filter(c => c.userData.driftSpeed) };
   return skyGroup;
 }
 
 function updateSky(delta, skyGroup) {
   if (!skyGroup) return;
-  for (const child of skyGroup.children) if (child.userData.driftSpeed) { child.position.x += child.userData.driftSpeed * delta; if (child.position.x > 500) child.position.x = -500; }
+  for (const child of skyGroup.children) {
+    if (child.userData.driftSpeed) { child.position.x += child.userData.driftSpeed * delta; if (child.position.x > 500) child.position.x = -500; }
+    if (child.userData.isPlane) {
+      child.position.x += child.userData.speed * delta;
+      if (child.position.x > 480) child.position.x = -480;
+      child.userData.blinkPhase += delta;
+      // ~1.1 s blink cycle — short flash, mostly off, reads as an aircraft strobe.
+      child.userData.beacon.material.opacity = (child.userData.blinkPhase % 1.1) < 0.12 ? 0.95 : 0.12;
+    }
+  }
 }
 
 // ============================================================================
@@ -1679,7 +1744,7 @@ function init() {
   // Fade the finite street grid into the warm horizon instead of exposing a hard
   // ground-plane edge at the far side of the city. A distant skyline ring sits
   // inside this haze so the horizon reads as a metropolis.
-  scene.fog = new THREE.Fog(0xc9b4a6, 140, 390);
+  scene.fog = new THREE.Fog(0x252c38, 140, 390);
 
   const canvas = document.getElementById('canvas');
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -1734,18 +1799,20 @@ function init() {
   const pedGroup = createPedestrians(city); scene.add(pedGroup);
   const sky = createSky(); scene.add(sky);
 
-  const hemiLight = new THREE.HemisphereLight(0x9db4d0, 0x6b5a4a, 1.3); scene.add(hemiLight);
-  const sunLight = new THREE.DirectionalLight(0xffd8b4, 1.75);
+  const hemiLight = new THREE.HemisphereLight(0x8fa5c8, 0x3c3a44, 0.75); scene.add(hemiLight);
+  // Moonlight key: cooler and dimmer than the dusk sun it replaces — the same
+  // direction keeps the one-shot shadow map meaningful.
+  const sunLight = new THREE.DirectionalLight(0xbfd2f0, 0.85);
   sunLight.position.set(-120, 170, 240).normalize(); sunLight.castShadow = true;
   sunLight.shadow.mapSize.width = 2048; sunLight.shadow.mapSize.height = 2048;
   sunLight.shadow.camera.near = 1; sunLight.shadow.camera.far = 500;
   sunLight.shadow.camera.left = -220; sunLight.shadow.camera.right = 220; sunLight.shadow.camera.top = 220; sunLight.shadow.camera.bottom = -220;
   sunLight.shadow.bias = -0.0003; sunLight.shadow.normalBias = 0.02; scene.add(sunLight);
   // Cool sky fill from behind the camera lifts the facades we actually see at
-  // blue hour without flattening the warm sun/shadow contrast.
-  const fillLight = new THREE.DirectionalLight(0xa8c0da, 0.6);
+  // night without flattening the lamp pools and lit-window contrast.
+  const fillLight = new THREE.DirectionalLight(0x93a8cc, 0.4);
   fillLight.position.set(70, 95, -160); scene.add(fillLight);
-  const ambient = new THREE.AmbientLight(0xb3bcc8, 0.5); scene.add(ambient);
+  const ambient = new THREE.AmbientLight(0xa8b4c8, 0.32); scene.add(ambient);
 
   // Street lamp point lights — keep only the few nearest lamps as real lights.
   // Every PointLight is evaluated per-fragment on every lit material in the forward
@@ -1762,7 +1829,7 @@ function init() {
     pl.position.set(lp.x, 5.76, lp.z); scene.add(pl);
   }
 
-  const roomLight = new THREE.PointLight(0xffd3a1, 1.15, 13, 2);
+  const roomLight = new THREE.PointLight(0xffd3a1, 1.4, 13, 2);
   roomLight.position.set(ROOM_WORLD_X, ROOM_WORLD_Y + 2.7, ROOM_WORLD_Z - 2.2);
   scene.add(roomLight);
 

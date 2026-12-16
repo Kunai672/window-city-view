@@ -25,7 +25,7 @@ Self-contained Three.js r160 scene: interior high-rise room view through a windo
 | **Near ring** | **112 m / 58 m** | Foreground capped at ~33.6 m; nearest ring capped at 22 m so the grid reads from above |
 | **Resting pitch** | **−27°** | Horizon above window centre; idle sway stays centred on this pitch |
 | **Camera FOV** | **70°** | Immersive, shows street & buildings |
-| **Camera distance to window** | **0.55 m** | Close to glass for maximum view |
+| **Camera distance to window** | **0.55 m** | Close to glass for maximum view; mullions at ±0.5 m sit just inside the frustum edges |
 | **Camera height** | **91.65 m** | Floor 25 (90 m) + 1.65 m eye level |
 | **Window size** | **4 × 2.55 m** | Bottom at 0.75 m (upper-floor sill) |
 | **Pitch clamp** | **-75°..+30°** | Deep downward allowed (look down at city) |
@@ -147,17 +147,17 @@ All textures use `THREE.CanvasTexture` with `RepeatWrapping`/`ClampToEdgeWrappin
 - **Clouds**: 5 large planes (110×30 m) at 112–145 m height, drifting slowly (0.2–0.6 m/s), wrapping.
 - **Sun disk**: Plane at (-260, 142, 440) with radial gradient texture, billboarded.
 - **Distant skyline**: 46 low-detail silhouette blocks on a 280–380 m ring, with a window-dot texture.
-- **Fog**: `THREE.Fog(0xc9b4a6, 140, 390)` — warm horizon haze that hides the finite ground edge.
+- **Fog**: `THREE.Fog(0x252c38, 140, 390)` — cool night haze that hides the finite ground edge.
 
-## Lighting (Dusk from Altitude)
-- **HemisphereLight**: Sky 0x9db4d0 (cool) / Ground 0x6b5a4a (warm), intensity 1.3.
-- **DirectionalLight (sun)**: 0xffd8b4 (warm), intensity 1.75, position (-120, 170, 240) normalized — low western sun, long shadows.
+## Lighting (Night from Altitude)
+- **HemisphereLight**: Sky 0x8fa5c8 (cool) / Ground 0x3c3a44, intensity 0.75.
+- **DirectionalLight (moonlight)**: 0xbfd2f0 (cool), intensity 0.85, position (-120, 170, 240) normalized — same direction as the old dusk sun so the one-shot shadow map still means something.
   - Shadow map: 2048×2048, PCFSoftShadowMap.
   - Shadow camera: orthographic, ±220, near 1, far 500.
   - Bias: -0.0003, normalBias 0.02.
-- **Cool fill**: 0xa8c0da, intensity 0.6, from (70, 95, -160) to lift facades at blue hour.
-- **AmbientLight**: 0xb3bcc8 (cool fill), intensity 0.5.
-- **PointLights**: 4 nearest street lamps (warm 0xfff0d0, 1.2 intensity, 35 m range, decay 1.8) + one warm room light (0xffd3a1, 1.15, 13 m).
+- **Cool fill**: 0x93a8cc, intensity 0.4, from (70, 95, -160) to lift facades at night.
+- **AmbientLight**: 0xa8b4c8 (cool fill), intensity 0.32.
+- **PointLights**: 4 nearest street lamps (warm 0xfff0d0, 1.2 intensity, 35 m range, decay 1.8) + one warm room light (0xffd3a1, 1.4, 13 m).
 - **Tone mapping**: ACESFilmic, exposure 1.12.
 
 ## Renderer Settings
